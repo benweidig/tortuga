@@ -59,6 +59,17 @@ func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, o
 			repo.Behind = behind
 			repo.NoUpstream = !hasUpstream
 
+			if behind > 0 {
+				pushed, err := git.PushedElsewhere(repo.Path)
+				if err != nil {
+					repo.FetchStatus = model.FetchError
+					repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
+					updates <- repoUpdate{i, repo}
+					return
+				}
+				repo.PushedElsewhere = pushed
+			}
+
 			inProgress, err := git.InProgress(repo.Path)
 			if err != nil {
 				repo.FetchStatus = model.FetchError

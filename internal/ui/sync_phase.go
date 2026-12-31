@@ -34,11 +34,11 @@ func FilterRepos(repos []model.Repo, action Action) []model.Repo {
 		}
 		switch action {
 		case ActionSync:
-			if r.Ahead > 0 || r.Behind > 0 {
+			if r.Ahead > 0 || r.NeedsRebase() {
 				filtered = append(filtered, r)
 			}
 		case ActionIncoming:
-			if r.Behind > 0 {
+			if r.NeedsRebase() {
 				filtered = append(filtered, r)
 			}
 		}
@@ -135,7 +135,9 @@ func buildPromptSummary(repos []model.Repo) string {
 	var totalAhead, totalBehind int
 	for _, r := range repos {
 		totalAhead += r.Ahead
-		totalBehind += r.Behind
+		if r.NeedsRebase() {
+			totalBehind += r.Behind
+		}
 	}
 	var parts []string
 	if totalAhead > 0 {

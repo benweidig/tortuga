@@ -134,6 +134,29 @@ func AheadBehind(path string) (ahead, behind int, hasUpstream bool, err error) {
 	return ahead, behind, true, nil
 }
 
+// PushedElsewhere reports whether the branch pushes to another branch than its
+// upstream, and that branch has commits the upstream lacks. This is the case for
+// a pushed feature branch that tracks main. Rebasing it would rewrite the pushed
+// commits, and the remote would reject the next push.
+func PushedElsewhere(path string) (bool, error) {
+	upstream, _, err := runGit(path, "rev-parse", "--symbolic-full-name", "@{upstream}")
+	if err != nil {
+		return false, err
+	}
+
+	push, _, err := runGit(path, "rev-parse", "--symbolic-full-name", "@{push}")
+	if err != nil {
+		return false, err
+	}
+
+	if push == upstream {
+		return false, nil
+	}
+
+	count, err := revListCount(path, "@{upstream}..@{push}")
+	return count > 0, err
+}
+
 func revListCount(path, rangeSpec string) (int, error) {
 	stdout, _, err := runGit(path, "rev-list", "--count", rangeSpec)
 
@@ -264,7 +287,8 @@ func latestStash(path string) string {
 	return stdout
 }
 
-// Rebase runs "git rebase @{u}" to integrate upstream commits. Rebase is
+// Rebase runs "git rebase --rebase-merges @{u}" to integrate upstream commits.
+// Local merge commits are recreated instead of being flattened. Rebase is
 // preferred over merge to keep a linear history; @{u} (the upstream tracking
 // branch) is used directly so the remote ref is always current after a Fetch.
 //
@@ -281,7 +305,7 @@ func Rebase(ctx context.Context, path string) *model.GitError {
 		return gitErr
 	}
 
-	_, stderr, err := runGit(path, "rebase", "@{u}")
+	_, stderr, err := runGit(path, "rebase", "--rebase-merges", "@{u}")
 	if err == nil {
 		return nil
 	}

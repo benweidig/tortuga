@@ -143,6 +143,105 @@ func TestRunSyncPhase_RebaseConflictRestoresTheRepo(t *testing.T) {
 	}
 }
 
+// --- Merge commits ---
+
+func TestRunSyncPhase_KeepsLocalMergeCommits(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "checkout", "-b", "feature")
+	f.commit("feature.txt")
+	f.git(f.clone, "checkout", "main")
+	f.git(f.clone, "merge", "--no-ff", "-m", "merge feature", "feature")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Fatalf("unexpected error: %v", repo.Err)
+	}
+	if merges := f.git(f.clone, "log", "--merges", "--format=%s", "@{u}..HEAD"); merges != "merge feature" {
+		t.Errorf("expected the merge commit to be kept, got %q", merges)
+	}
+	if behind := f.git(f.clone, "rev-list", "--count", "HEAD..@{u}"); behind != "0" {
+		t.Errorf("expected behind=0, got %s", behind)
+	}
+}
+
+func TestRunSyncPhase_LocalMergeOfUpstream(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.commit("local.txt")
+	f.pushUpstream("main", "first.txt", "new")
+	f.git(f.clone, "fetch")
+	f.git(f.clone, "merge", "-m", "merge upstream", "@{u}")
+	f.pushUpstream("main", "second.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Fatalf("unexpected error: %v", repo.Err)
+	}
+	for _, file := range []string{"local.txt", "first.txt", "second.txt"} {
+		f.read(filepath.Join(f.clone, file))
+	}
+}
+
+// --- Push branch differs from upstream ---
+
+func TestRunSyncPhase_DoesNotRewritePushedBranch(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "config", "push.default", "current")
+	f.git(f.clone, "checkout", "-b", "feature", "origin/main")
+	f.commit("pushed.txt")
+	f.git(f.clone, "push", "origin", "feature")
+	f.commit("unpushed.txt")
+	head := f.git(f.clone, "rev-parse", "HEAD")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := syncAndPush(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if got := f.git(f.clone, "rev-parse", "HEAD"); got != head {
+		t.Errorf("expected HEAD %s, got %s", head, got)
+	}
+	if got := f.git(f.bare, "rev-parse", "feature"); got != head {
+		t.Errorf("expected remote feature at %s, got %s", head, got)
+	}
+}
+
+func TestRunSyncPhase_RebasesWhenPushBranchHasNoOwnCommits(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "config", "push.default", "current")
+	f.git(f.clone, "checkout", "-b", "feature", "origin/main")
+	f.git(f.clone, "push", "origin", "feature")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := syncAndPush(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if behind := f.git(f.clone, "rev-list", "--count", "HEAD..@{u}"); behind != "0" {
+		t.Errorf("expected behind=0, got %s", behind)
+	}
+}
+
 // --- Fixture ---
 
 // fixture is a bare remote with two clones: "clone" below root is the repo
@@ -207,6 +306,14 @@ func (f *fixture) read(path string) string {
 	return string(content)
 }
 
+// commit adds one file to the clone and commits it.
+func (f *fixture) commit(file string) {
+	f.t.Helper()
+	f.write(filepath.Join(f.clone, file), file)
+	f.git(f.clone, "add", ".")
+	f.git(f.clone, "commit", "-m", file)
+}
+
 // pushUpstream commits one file to branch on the remote.
 func (f *fixture) pushUpstream(branch, file, content string) {
 	f.t.Helper()
@@ -236,7 +343,17 @@ func (f *fixture) fetch() []model.Repo {
 
 func sync(t *testing.T, repos []model.Repo) []model.Repo {
 	t.Helper()
-	runner.RunSyncPhase(t.Context(), repos, false, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
+	return runSync(t, repos, false)
+}
+
+func syncAndPush(t *testing.T, repos []model.Repo) []model.Repo {
+	t.Helper()
+	return runSync(t, repos, true)
+}
+
+func runSync(t *testing.T, repos []model.Repo, push bool) []model.Repo {
+	t.Helper()
+	runner.RunSyncPhase(t.Context(), repos, push, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
 	return repos
 }
 

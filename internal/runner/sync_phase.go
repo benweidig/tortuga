@@ -74,7 +74,7 @@ func runWork(ctx context.Context, idx int, r model.Repo, push bool, updates chan
 		stash = commit
 	}
 
-	if r.Behind > 0 {
+	if r.NeedsRebase() {
 		r.WorkStatus = model.WorkPulling
 		updates <- repoUpdate{idx, r}
 

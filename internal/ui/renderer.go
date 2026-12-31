@@ -351,5 +351,9 @@ func (r *Renderer) buildDoneStatus(repo model.Repo) string {
 		styled = append(styled, fmt.Sprintf("%d?", repo.Status.UnversionedFiles))
 	}
 
+	if repo.PushedElsewhere {
+		styled = append(styled, r.output.String("already pushed, not rebased").Foreground(termenv.ANSIYellow).String())
+	}
+
 	return strings.Join(styled, " ")
 }

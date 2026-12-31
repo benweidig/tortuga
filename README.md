@@ -115,6 +115,11 @@ tt --yes
 
 Tortuga skips repositories with an unfinished merge, rebase, cherry-pick or revert.
 If a rebase hits a conflict, Tortuga aborts it and restores your local changes.
+A rebase keeps local merge commits.
+
+A feature branch that tracks `main` but is already pushed under its own name is not rebased.
+A rebase would rewrite the pushed commits.
+New local commits are still pushed.
 
 Press `Ctrl-C` to stop a run.
 Stashed changes are restored before Tortuga exits.

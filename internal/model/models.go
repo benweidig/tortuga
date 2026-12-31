@@ -77,10 +77,16 @@ type Repo struct {
 	FetchStatus FetchStatus
 	WorkStatus  WorkStatus
 
-	Ahead      int    // local commits not on remote (need push)
-	Behind     int    // remote commits not local (need pull)
-	NoUpstream bool   // true when no remote tracking branch is configured
-	InProgress string // unfinished operation such as "merge", empty if there is none
-	Status     StatusInfo
-	Err        *GitError
+	Ahead           int    // local commits not on remote (need push)
+	Behind          int    // remote commits not local (need pull)
+	NoUpstream      bool   // true when no remote tracking branch is configured
+	PushedElsewhere bool   // pushed commits are missing upstream, so a rebase would rewrite them
+	InProgress      string // unfinished operation such as "merge", empty if there is none
+	Status          StatusInfo
+	Err             *GitError
+}
+
+// NeedsRebase reports whether upstream commits can be integrated by a rebase.
+func (r Repo) NeedsRebase() bool {
+	return r.Behind > 0 && !r.PushedElsewhere
 }
