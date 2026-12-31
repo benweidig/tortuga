@@ -78,6 +78,7 @@ Temporary Items
 .apdisk
 
 /tt
+/result
 build/
 release/
 

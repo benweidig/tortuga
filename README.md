@@ -77,6 +77,33 @@ popd
 rm -rf -- "${tortuga_tmp}"
 ```
 
+### Nix
+
+Run it without installing:
+
+```bash
+nix run github:benweidig/tortuga
+```
+
+In a NixOS flake, add the input:
+
+```nix
+inputs.tortuga = {
+  url = "github:benweidig/tortuga";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Then add the package, for example to `environment.systemPackages`:
+
+```nix
+inputs.tortuga.packages.${pkgs.stdenv.hostPlatform.system}.default
+```
+
+`nix flake update tortuga` installs the latest commit.
+To stay on a release, add its tag to the URL, such as `github:benweidig/tortuga/<tag>`.
+Linux and Macs with Apple silicon are supported.
+
 ---
 
 ## How to Use
