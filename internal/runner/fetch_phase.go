@@ -23,10 +23,16 @@ type repoUpdate struct {
 // called serially — the caller does not need to synchronise it.
 func RunFetchPhase(repos []model.Repo, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
 	updates := make(chan repoUpdate, len(repos))
+	locks := repoLocks(repos)
 
 	var wg sync.WaitGroup
 	for i, repo := range repos {
 		wg.Go(func() {
+			// Lock before taking a slot, so a waiting worktree does not block one.
+			lock := locks[repo.CommonDir]
+			lock.Lock()
+			defer lock.Unlock()
+
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
@@ -50,6 +56,15 @@ func RunFetchPhase(repos []model.Repo, sem chan struct{}, onUpdate func(idx int,
 			repo.Ahead = ahead
 			repo.Behind = behind
 			repo.NoUpstream = !hasUpstream
+
+			inProgress, err := git.InProgress(repo.Path)
+			if err != nil {
+				repo.FetchStatus = model.FetchError
+				repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
+				updates <- repoUpdate{i, repo}
+				return
+			}
+			repo.InProgress = inProgress
 
 			status, err := git.GetStatus(repo.Path)
 			if err != nil {

@@ -116,7 +116,7 @@ func findAncestorRepo(path string) (string, error) {
 }
 
 // reposFrom builds a []model.Repo from a list of paths, detecting the branch
-// for each.
+// and the shared git directory for each.
 func reposFrom(paths []string) []model.Repo {
 	repos := make([]model.Repo, 0, len(paths))
 
@@ -128,10 +128,17 @@ func reposFrom(paths []string) []model.Repo {
 			branch = "(detached)"
 		}
 
+		commonDir, err := git.CommonDir(p)
+		if err != nil {
+			// The fetch phase reports why git cannot read the repo.
+			commonDir = p
+		}
+
 		repos = append(repos, model.Repo{
-			Path:   p,
-			Name:   filepath.Base(p),
-			Branch: branch,
+			Path:      p,
+			Name:      filepath.Base(p),
+			Branch:    branch,
+			CommonDir: commonDir,
 		})
 	}
 

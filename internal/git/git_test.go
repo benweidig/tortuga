@@ -213,8 +213,12 @@ func TestStash_StashPop(t *testing.T) {
 	// Dirty the repo
 	must(t, os.WriteFile(filepath.Join(dir, "README"), []byte("dirty"), 0644))
 
-	if err := git.Stash(dir); err != nil {
+	commit, err := git.Stash(dir)
+	if err != nil {
 		t.Fatalf("Stash: %v", err)
+	}
+	if commit == "" {
+		t.Fatal("expected a stash entry")
 	}
 
 	info, err := git.GetStatus(dir)
@@ -225,7 +229,7 @@ func TestStash_StashPop(t *testing.T) {
 		t.Error("expected clean after stash")
 	}
 
-	if gitErr := git.StashPop(dir); gitErr != nil {
+	if gitErr := git.StashPop(dir, commit); gitErr != nil {
 		t.Fatalf("StashPop: %v", gitErr)
 	}
 
@@ -245,8 +249,12 @@ func TestStash_IncludesUntracked(t *testing.T) {
 	// Only an untracked file
 	must(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new"), 0644))
 
-	if err := git.Stash(dir); err != nil {
+	commit, err := git.Stash(dir)
+	if err != nil {
 		t.Fatalf("Stash: %v", err)
+	}
+	if commit == "" {
+		t.Fatal("expected a stash entry")
 	}
 
 	info, err := git.GetStatus(dir)
@@ -315,8 +323,64 @@ func TestRebase_Conflict(t *testing.T) {
 	if gitErr == nil {
 		t.Fatal("expected Rebase to fail on conflicting changes")
 	}
-	// Clean up the rebase state so t.TempDir() cleanup succeeds
-	_ = run(cloneDir, "git", "rebase", "--abort")
+	if gitErr.Kind != model.ErrRebaseConflict {
+		t.Errorf("expected ErrRebaseConflict, got %v: %s", gitErr.Kind, gitErr.Message)
+	}
+	if operation, err := git.InProgress(cloneDir); err != nil || operation != "" {
+		t.Errorf("expected no operation in progress, got %q, %v", operation, err)
+	}
+}
+
+func TestRebase_KeepsUnfinishedRebase(t *testing.T) {
+	// ARRANGE
+	dir := t.TempDir()
+	initRepo(t, dir)
+	must(t, run(dir, "git", "checkout", "-b", "other"))
+	must(t, os.WriteFile(filepath.Join(dir, "README"), []byte("other"), 0644))
+	must(t, run(dir, "git", "commit", "-am", "other"))
+	must(t, run(dir, "git", "checkout", "-b", "mine", "HEAD~1"))
+	must(t, os.WriteFile(filepath.Join(dir, "README"), []byte("mine"), 0644))
+	must(t, run(dir, "git", "commit", "-am", "mine"))
+	if err := run(dir, "git", "rebase", "other"); err == nil {
+		t.Fatal("expected the rebase to stop on a conflict")
+	}
+
+	// ACT
+	gitErr := git.Rebase(dir)
+
+	// ASSERT
+	if gitErr == nil || gitErr.Kind != model.ErrInProgress {
+		t.Errorf("expected ErrInProgress, got %v", gitErr)
+	}
+	if operation, err := git.InProgress(dir); err != nil || operation != "rebase" {
+		t.Errorf("expected the rebase to be still in progress, got %q, %v", operation, err)
+	}
+}
+
+func TestStashPop_RestoresOnlyTheGivenEntry(t *testing.T) {
+	// ARRANGE
+	dir := t.TempDir()
+	initRepo(t, dir)
+	must(t, os.WriteFile(filepath.Join(dir, "ours"), []byte("x"), 0644))
+	commit, err := git.Stash(dir)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "newer"), []byte("x"), 0644))
+	_, err = git.Stash(dir)
+	must(t, err)
+
+	// ACT
+	gitErr := git.StashPop(dir, commit)
+
+	// ASSERT
+	if gitErr != nil {
+		t.Fatalf("StashPop: %v", gitErr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ours")); err != nil {
+		t.Errorf("expected the given entry to be restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "newer")); err == nil {
+		t.Error("expected the newer entry to stay in the stash")
+	}
 }
 
 // --- Push ---

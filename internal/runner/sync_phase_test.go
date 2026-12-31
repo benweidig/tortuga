@@ -1,0 +1,251 @@
+package runner_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/benweidig/tortuga/internal/discovery"
+	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/internal/runner"
+)
+
+// --- Worktrees ---
+
+func TestRunSyncPhase_WorktreesKeepTheirOwnChanges(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	names := []string{"w1", "w2", "w3"}
+	for _, name := range names {
+		f.git(f.clone, "push", "origin", "main:"+name)
+		f.git(f.clone, "worktree", "add", "-b", name, filepath.Join(f.root, name), "origin/"+name)
+		f.pushUpstream(name, "upstream.txt", "new")
+		f.write(filepath.Join(f.root, name, "note-"+name), name)
+	}
+	// Keeps every stash open long enough for the worktrees to overlap.
+	f.write(filepath.Join(f.clone, ".git", "hooks", "pre-rebase"), "#!/bin/sh\nsleep 0.2\n")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(repos)
+
+	// ASSERT
+	for _, name := range names {
+		if repo := find(t, result, name); repo.Err != nil {
+			t.Errorf("%s: unexpected error: %v", name, repo.Err)
+		}
+		notes, _ := filepath.Glob(filepath.Join(f.root, name, "note-*"))
+		if len(notes) != 1 || filepath.Base(notes[0]) != "note-"+name {
+			t.Errorf("%s: expected only note-%s, got %v", name, name, notes)
+		}
+	}
+	if stashes := f.git(f.clone, "stash", "list"); stashes != "" {
+		t.Errorf("expected no stash entries, got %q", stashes)
+	}
+}
+
+// --- Stash ---
+
+func TestRunSyncPhase_KeepsOlderStashWhenNothingWasStashed(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "-c", "protocol.file.allow=always", "submodule", "add", f.bare, "sub")
+	f.git(f.clone, "commit", "-m", "add submodule")
+	f.git(f.clone, "push")
+	f.write(filepath.Join(f.clone, "README"), "older work")
+	f.git(f.clone, "stash")
+	before := f.git(f.clone, "stash", "list", "--format=%H")
+	// git status reports a dirty submodule, but git stash does not save it.
+	f.write(filepath.Join(f.clone, "sub", "README"), "dirty")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if after := f.git(f.clone, "stash", "list", "--format=%H"); after != before {
+		t.Errorf("expected stash %q to be untouched, got %q", before, after)
+	}
+	if got := f.read(filepath.Join(f.clone, "README")); got != "base" {
+		t.Errorf("older stash was applied, README is %q", got)
+	}
+}
+
+// --- Operation in progress ---
+
+func TestRunSyncPhase_KeepsUnfinishedMerge(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "checkout", "-b", "feature")
+	f.write(filepath.Join(f.clone, "feature.txt"), "feature")
+	f.git(f.clone, "add", ".")
+	f.git(f.clone, "commit", "-m", "feature")
+	f.git(f.clone, "checkout", "main")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+	// The merge starts after the fetch, as it can while the prompt is open.
+	f.git(f.clone, "merge", "--no-ff", "--no-commit", "feature")
+	repos[0].Status.ChangedFiles = 1
+
+	// ACT
+	result := sync(repos)
+
+	// ASSERT
+	if _, err := os.Stat(filepath.Join(f.clone, ".git", "MERGE_HEAD")); err != nil {
+		t.Errorf("merge state was lost: %v", err)
+	}
+	repo := find(t, result, "clone")
+	if repo.Err == nil || !strings.Contains(repo.Err.Message, "merge in progress") {
+		t.Errorf("expected a merge in progress error, got %v", repo.Err)
+	}
+}
+
+// --- Rebase conflict ---
+
+func TestRunSyncPhase_RebaseConflictRestoresTheRepo(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.write(filepath.Join(f.clone, "README"), "local")
+	f.git(f.clone, "commit", "-am", "local")
+	head := f.git(f.clone, "rev-parse", "HEAD")
+	f.write(filepath.Join(f.clone, "note"), "uncommitted")
+	f.pushUpstream("main", "README", "remote")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(repos)
+
+	// ASSERT
+	repo := find(t, result, "clone")
+	if repo.WorkStatus != model.WorkError {
+		t.Errorf("expected WorkError, got %v", repo.WorkStatus)
+	}
+	if repo.Err == nil || !strings.Contains(repo.Err.Message, "rebase conflict") {
+		t.Errorf("expected a rebase conflict error, got %v", repo.Err)
+	}
+	if branch := f.git(f.clone, "rev-parse", "--abbrev-ref", "HEAD"); branch != "main" {
+		t.Errorf("expected branch main, got %q", branch)
+	}
+	if got := f.git(f.clone, "rev-parse", "HEAD"); got != head {
+		t.Errorf("expected HEAD %s, got %s", head, got)
+	}
+	if got := f.read(filepath.Join(f.clone, "note")); got != "uncommitted" {
+		t.Errorf("uncommitted change was not restored, got %q", got)
+	}
+	if stashes := f.git(f.clone, "stash", "list"); stashes != "" {
+		t.Errorf("expected no stash entries, got %q", stashes)
+	}
+}
+
+// --- Fixture ---
+
+// fixture is a bare remote with two clones: "clone" below root is the repo
+// under test, seed pushes the upstream commits.
+type fixture struct {
+	t                       *testing.T
+	root, bare, seed, clone string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "Test")
+		t.Setenv("GIT_"+role+"_EMAIL", "test@example.com")
+	}
+
+	base := t.TempDir()
+	f := &fixture{
+		t:    t,
+		root: filepath.Join(base, "root"),
+		bare: filepath.Join(base, "remote.git"),
+		seed: filepath.Join(base, "seed"),
+	}
+	f.clone = filepath.Join(f.root, "clone")
+
+	f.git(base, "init", "--bare", "-b", "main", f.bare)
+	f.git(base, "clone", f.bare, f.seed)
+	f.write(filepath.Join(f.seed, "README"), "base")
+	f.git(f.seed, "add", ".")
+	f.git(f.seed, "commit", "-m", "init")
+	f.git(f.seed, "push", "origin", "HEAD")
+	f.git(base, "clone", f.bare, f.clone)
+	return f
+}
+
+func (f *fixture) git(dir string, args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		f.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f *fixture) write(path, content string) {
+	f.t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) read(path string) string {
+	f.t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		f.t.Error(err)
+	}
+	return string(content)
+}
+
+// pushUpstream commits one file to branch on the remote.
+func (f *fixture) pushUpstream(branch, file, content string) {
+	f.t.Helper()
+	f.git(f.seed, "fetch")
+	f.git(f.seed, "checkout", "-B", branch, "origin/"+branch)
+	f.write(filepath.Join(f.seed, file), content)
+	f.git(f.seed, "add", ".")
+	f.git(f.seed, "commit", "-m", "upstream")
+	f.git(f.seed, "push", "origin", branch)
+}
+
+// fetch discovers the repos below root and runs the fetch phase on them.
+func (f *fixture) fetch() []model.Repo {
+	f.t.Helper()
+	repos, err := discovery.FindRepos(f.root, false)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	runner.RunFetchPhase(repos, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
+	for _, r := range repos {
+		if r.Err != nil {
+			f.t.Fatalf("fetch %s: %v", r.Name, r.Err)
+		}
+	}
+	return repos
+}
+
+func sync(repos []model.Repo) []model.Repo {
+	runner.RunSyncPhase(repos, false, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
+	return repos
+}
+
+func find(t *testing.T, repos []model.Repo, name string) model.Repo {
+	t.Helper()
+	for _, r := range repos {
+		if r.Name == name {
+			return r
+		}
+	}
+	t.Fatalf("repo %s not found", name)
+	return model.Repo{}
+}

@@ -9,7 +9,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -144,26 +147,140 @@ func GetStatus(path string) (model.StatusInfo, error) {
 	return info, nil
 }
 
-// Stash runs "git stash --include-untracked", saving both tracked and
-// untracked changes so the working tree is clean before a rebase.
-func Stash(path string) error {
-	_, stderr, err := runGit(path, "stash", "--include-untracked")
-
+// CommonDir returns the absolute git directory that all worktrees of a
+// repository share. It holds the refs, including the stash.
+func CommonDir(path string) (string, error) {
+	stdout, _, err := runGit(path, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return fmt.Errorf("git stash: %s", firstLine(stderr))
+		return "", err
 	}
 
-	return nil
+	// git prints the directory relative to path, except in a linked worktree.
+	if !filepath.IsAbs(stdout) {
+		stdout = filepath.Join(path, stdout)
+	}
+
+	abs, err := filepath.Abs(stdout)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.EvalSymlinks(abs)
+}
+
+// operationMarkers maps files in the git directory to the unfinished operation
+// they indicate. A rebase can also leave CHERRY_PICK_HEAD, so it comes first.
+var operationMarkers = []struct{ file, operation string }{
+	{"rebase-merge", "rebase"},
+	{"rebase-apply", "rebase"},
+	{"MERGE_HEAD", "merge"},
+	{"CHERRY_PICK_HEAD", "cherry-pick"},
+	{"REVERT_HEAD", "revert"},
+	{"sequencer", "cherry-pick or revert"},
+}
+
+// InProgress returns the name of the unfinished operation in the repo, such as
+// "merge" or "rebase", or an empty string if there is none.
+func InProgress(path string) (string, error) {
+	gitDir, stderr, err := runGit(path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse: %s", firstLine(stderr))
+	}
+
+	for _, marker := range operationMarkers {
+		if _, err := os.Stat(filepath.Join(gitDir, marker.file)); err == nil {
+			return marker.operation, nil
+		}
+	}
+
+	return "", nil
+}
+
+// Stash runs "git stash --include-untracked", saving both tracked and
+// untracked changes so the working tree is clean before a rebase. It returns
+// the commit of the new entry. The commit is empty when git had nothing to
+// save, which happens when only a submodule is dirty.
+func Stash(path string) (string, error) {
+	before := latestStash(path)
+	_, stderr, err := runGit(path, "stash", "--include-untracked")
+	after := latestStash(path)
+
+	if err != nil {
+		msg := firstLine(stderr)
+		if after != before {
+			msg += " - changes preserved in stash"
+		}
+		return "", fmt.Errorf("git stash: %s", msg)
+	}
+
+	if after == before {
+		return "", nil
+	}
+
+	return after, nil
+}
+
+// latestStash returns the commit of the newest stash entry, or an empty string
+// if the stash is empty.
+func latestStash(path string) string {
+	stdout, _, _ := runGit(path, "rev-parse", "--quiet", "--verify", "refs/stash")
+	return stdout
 }
 
 // Rebase runs "git rebase @{u}" to integrate upstream commits. Rebase is
 // preferred over merge to keep a linear history; @{u} (the upstream tracking
 // branch) is used directly so the remote ref is always current after a Fetch.
+//
+// A rebase that stops halfway is aborted, so the branch is back at its previous
+// commit when Rebase fails. An operation that was already unfinished is left
+// alone and reported as ErrInProgress.
 func Rebase(path string) *model.GitError {
-	_, stderr, err := runGit(path, "rebase", "@{u}")
+	if gitErr := CheckNotInProgress(path); gitErr != nil {
+		return gitErr
+	}
 
+	_, stderr, err := runGit(path, "rebase", "@{u}")
+	if err == nil {
+		return nil
+	}
+
+	gitErr := ClassifyError(stderr, "rebase")
+
+	if operation, _ := InProgress(path); operation != "rebase" {
+		return gitErr
+	}
+
+	// A rebase also stops for other reasons, such as a failed commit signature.
+	if unmerged, _, _ := runGit(path, "ls-files", "--unmerged"); unmerged != "" {
+		gitErr = &model.GitError{
+			Kind:    model.ErrRebaseConflict,
+			Message: "rebase conflict - rebase aborted, rebase manually",
+		}
+	}
+
+	if _, _, err := runGit(path, "rebase", "--abort"); err != nil {
+		return &model.GitError{
+			Kind:    model.ErrInProgress,
+			Message: "rebase failed and could not be aborted - run git rebase --abort",
+		}
+	}
+
+	return gitErr
+}
+
+// CheckNotInProgress returns ErrInProgress if the repo has an unfinished
+// operation. Stashing or rebasing would destroy its state.
+func CheckNotInProgress(path string) *model.GitError {
+	operation, err := InProgress(path)
 	if err != nil {
-		return ClassifyError(stderr, "rebase")
+		return &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
+	}
+
+	if operation != "" {
+		return &model.GitError{
+			Kind:    model.ErrInProgress,
+			Message: operation + " in progress - finish or abort it first",
+		}
 	}
 
 	return nil
@@ -180,10 +297,25 @@ func Push(path string) *model.GitError {
 	return nil
 }
 
-// StashPop restores the most recent stash entry. If a conflict occurs the
-// working tree is left in a conflicted state and the stash entry is kept.
-func StashPop(path string) *model.GitError {
-	stdout, stderr, err := runGit(path, "stash", "pop")
+// StashPop restores the stash entry with the given commit, as returned by
+// Stash. If a conflict occurs the working tree is left in a conflicted state
+// and the stash entry is kept.
+func StashPop(path, commit string) *model.GitError {
+	list, stderr, err := runGit(path, "stash", "list", "--format=%H")
+	if err != nil {
+		return ClassifyError(stderr, "stash pop")
+	}
+
+	// git stash pop takes a position, and another process can add entries.
+	index := slices.Index(strings.Split(list, "\n"), commit)
+	if index < 0 {
+		return &model.GitError{
+			Kind:    model.ErrUnknown,
+			Message: "stash entry is gone - restore it with git stash apply " + commit,
+		}
+	}
+
+	stdout, stderr, err := runGit(path, "stash", "pop", fmt.Sprintf("stash@{%d}", index))
 
 	if err != nil {
 		// git stash pop writes CONFLICT lines to stdout, not stderr, so combine

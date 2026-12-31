@@ -227,7 +227,7 @@ func (r *Renderer) RenderRowUpdate(idx int, repos []model.Repo, spinnerFrame str
 }
 
 func (r *Renderer) nameCell(repo model.Repo) string {
-	if repo.NoUpstream {
+	if repo.NoUpstream || repo.InProgress != "" {
 		return r.output.String(repo.Name).Foreground(termenv.ANSIYellow).String()
 	}
 	if repo.Ahead > 0 || repo.Behind > 0 {
@@ -237,7 +237,7 @@ func (r *Renderer) nameCell(repo model.Repo) string {
 }
 
 func (r *Renderer) branchCell(repo model.Repo) string {
-	if repo.NoUpstream {
+	if repo.NoUpstream || repo.InProgress != "" {
 		return r.output.String(repo.Branch).Foreground(termenv.ANSIYellow).String()
 	}
 	if repo.Ahead > 0 || repo.Behind > 0 {
@@ -275,6 +275,9 @@ func (r *Renderer) fetchStatusCell(repo model.Repo, spinnerFrame string) string 
 	case model.FetchDone:
 		if repo.Err != nil {
 			return r.output.String(repo.Err.Message).Foreground(termenv.ANSIRed).String()
+		}
+		if repo.InProgress != "" {
+			return r.output.String(repo.InProgress + " in progress").Foreground(termenv.ANSIYellow).String()
 		}
 		if repo.NoUpstream {
 			return r.output.String("no upstream").Foreground(termenv.ANSIYellow).String()

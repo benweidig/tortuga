@@ -23,9 +23,13 @@ const (
 )
 
 // FilterRepos returns only the repos that need work for the given action.
+// Repos with an unfinished operation are left out.
 func FilterRepos(repos []model.Repo, action Action) []model.Repo {
 	var filtered []model.Repo
 	for _, r := range repos {
+		if r.InProgress != "" {
+			continue
+		}
 		switch action {
 		case ActionSync:
 			if r.Ahead > 0 || r.Behind > 0 {
@@ -44,7 +48,7 @@ func FilterRepos(repos []model.Repo, action Action) []model.Repo {
 // The terminal is put into raw mode so no Enter is required.
 // Pressing '?' shows an explanation and re-renders the prompt.
 func AskAction(tty *os.File, repos []model.Repo) (Action, error) {
-	summary := buildPromptSummary(repos)
+	summary := buildPromptSummary(FilterRepos(repos, ActionSync))
 
 	ttyOut := termenv.NewOutput(tty)
 	prompt := ">>> Sync Changes?"

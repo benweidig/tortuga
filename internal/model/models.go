@@ -35,6 +35,8 @@ const (
 	ErrStashConflict                      // stash pop produced merge conflicts
 	ErrPushRejected                       // remote rejected the push (non-fast-forward)
 	ErrNoUpstream                         // no tracking branch configured
+	ErrRebaseConflict                     // rebase stopped on conflicting changes
+	ErrInProgress                         // a merge, rebase, cherry-pick or revert is unfinished
 	ErrUnknown                            // unrecognised error; Message holds raw stderr
 )
 
@@ -65,16 +67,18 @@ func (s StatusInfo) IsDirty() bool {
 // copied by value; mutations are made on the copy and sent back via callbacks
 // or channels so the UI slice stays consistent.
 type Repo struct {
-	Path   string
-	Name   string // basename of Path
-	Branch string
+	Path      string
+	Name      string // basename of Path
+	Branch    string
+	CommonDir string // git directory shared by all worktrees of the repository
 
 	FetchStatus FetchStatus
 	WorkStatus  WorkStatus
 
-	Ahead      int  // local commits not on remote (need push)
-	Behind     int  // remote commits not local (need pull)
-	NoUpstream bool // true when no remote tracking branch is configured
+	Ahead      int    // local commits not on remote (need push)
+	Behind     int    // remote commits not local (need pull)
+	NoUpstream bool   // true when no remote tracking branch is configured
+	InProgress string // unfinished operation such as "merge", empty if there is none
 	Status     StatusInfo
 	Err        *GitError
 }

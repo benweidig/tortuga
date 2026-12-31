@@ -12,10 +12,16 @@ import (
 // Blocks until all repos are done. onUpdate is always called serially.
 func RunSyncPhase(repos []model.Repo, push bool, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
 	updates := make(chan repoUpdate, len(repos))
+	locks := repoLocks(repos)
 
 	var wg sync.WaitGroup
 	for i, repo := range repos {
 		wg.Go(func() {
+			// Lock before taking a slot, so a waiting worktree does not block one.
+			lock := locks[repo.CommonDir]
+			lock.Lock()
+			defer lock.Unlock()
+
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
@@ -34,19 +40,28 @@ func RunSyncPhase(repos []model.Repo, push bool, sem chan struct{}, onUpdate fun
 }
 
 func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
-	stashed := false
+	// The user can start an operation after the fetch, while the prompt is open.
+	if gitErr := git.CheckNotInProgress(r.Path); gitErr != nil {
+		r.WorkStatus = model.WorkError
+		r.Err = gitErr
+		updates <- repoUpdate{idx, r}
+		return
+	}
+
+	stash := ""
 
 	if r.Status.IsDirty() {
 		r.WorkStatus = model.WorkStashing
 		updates <- repoUpdate{idx, r}
 
-		if err := git.Stash(r.Path); err != nil {
+		commit, err := git.Stash(r.Path)
+		if err != nil {
 			r.WorkStatus = model.WorkError
 			r.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
 			updates <- repoUpdate{idx, r}
 			return
 		}
-		stashed = true
+		stash = commit
 	}
 
 	if r.Behind > 0 {
@@ -57,8 +72,8 @@ func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
 			r.WorkStatus = model.WorkError
 			r.Err = gitErr
 			updates <- repoUpdate{idx, r}
-			if stashed {
-				unstash(idx, r, updates)
+			if stash != "" {
+				unstash(idx, r, stash, updates)
 			}
 			return
 		}
@@ -72,15 +87,15 @@ func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
 			r.WorkStatus = model.WorkError
 			r.Err = gitErr
 			updates <- repoUpdate{idx, r}
-			if stashed {
-				unstash(idx, r, updates)
+			if stash != "" {
+				unstash(idx, r, stash, updates)
 			}
 			return
 		}
 	}
 
-	if stashed {
-		unstash(idx, r, updates)
+	if stash != "" {
+		unstash(idx, r, stash, updates)
 		return
 	}
 
@@ -88,7 +103,7 @@ func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
 	updates <- repoUpdate{idx, r}
 }
 
-func unstash(idx int, r model.Repo, updates chan<- repoUpdate) {
+func unstash(idx int, r model.Repo, stash string, updates chan<- repoUpdate) {
 	// Snapshot the state before transitioning to WorkUnstashing so we can
 	// restore it if stash pop succeeds but the earlier operation had failed.
 	// Without this, a successful pop would overwrite WorkError with WorkDone,
@@ -99,9 +114,12 @@ func unstash(idx int, r model.Repo, updates chan<- repoUpdate) {
 	r.WorkStatus = model.WorkUnstashing
 	updates <- repoUpdate{idx, r}
 
-	if gitErr := git.StashPop(r.Path); gitErr != nil {
+	if gitErr := git.StashPop(r.Path, stash); gitErr != nil {
 		r.WorkStatus = model.WorkError
 		r.Err = gitErr
+		if prevErr != nil {
+			r.Err = &model.GitError{Kind: prevErr.Kind, Message: prevErr.Message + "; " + gitErr.Message}
+		}
 	} else if prevStatus == model.WorkError {
 		r.WorkStatus = model.WorkError
 		r.Err = prevErr
