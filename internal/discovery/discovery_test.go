@@ -298,3 +298,19 @@ func TestFindRepos_NoIgnores_OverridesIgnoreFile(t *testing.T) {
 		t.Errorf("expected root repo with noIgnores=true, got %v", repos)
 	}
 }
+
+// --- Invalid root ---
+
+func TestFindRepos_InvalidRootDoesNotUseAncestor(t *testing.T) {
+	root := t.TempDir()
+	initRepo(t, root)
+
+	for _, name := range []string{"typo", "README"} {
+		t.Run(name, func(t *testing.T) {
+			repos, err := discovery.FindRepos(filepath.Join(root, name), false)
+			if err == nil {
+				t.Errorf("expected an error, got %v", repos)
+			}
+		})
+	}
+}

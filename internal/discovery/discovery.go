@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -22,7 +23,16 @@ var ErrNoRepos = errors.New("no git repositories found")
 // is excluded. For strategies 1 and 3 this means ErrNoRepos is returned. For
 // strategy 2 only the ignored children are dropped; if all children are
 // ignored ErrNoRepos is returned rather than falling through to strategy 3.
+//
+// A root that is not a directory is an error, so a mistyped path never selects
+// a parent repo.
 func FindRepos(root string, noIgnores bool) ([]model.Repo, error) {
+	if info, err := os.Stat(root); err != nil {
+		return nil, fmt.Errorf("cannot open directory: %w", err)
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("not a directory: %s", root)
+	}
+
 	if isGitRepo(root) {
 		if !noIgnores && isIgnored(root) {
 			return nil, ErrNoRepos

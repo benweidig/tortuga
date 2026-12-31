@@ -37,6 +37,8 @@ const (
 	ErrNoUpstream                         // no tracking branch configured
 	ErrRebaseConflict                     // rebase stopped on conflicting changes
 	ErrInProgress                         // a merge, rebase, cherry-pick or revert is unfinished
+	ErrInterrupted                        // the user stopped the run
+	ErrTimeout                            // the remote took too long
 	ErrUnknown                            // unrecognised error; Message holds raw stderr
 )
 

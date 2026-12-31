@@ -29,7 +29,7 @@ func TestRunSyncPhase_WorktreesKeepTheirOwnChanges(t *testing.T) {
 	repos := f.fetch()
 
 	// ACT
-	result := sync(repos)
+	result := sync(t, repos)
 
 	// ASSERT
 	for _, name := range names {
@@ -63,7 +63,7 @@ func TestRunSyncPhase_KeepsOlderStashWhenNothingWasStashed(t *testing.T) {
 	repos := f.fetch()
 
 	// ACT
-	result := sync(repos)
+	result := sync(t, repos)
 
 	// ASSERT
 	if repo := find(t, result, "clone"); repo.Err != nil {
@@ -94,7 +94,7 @@ func TestRunSyncPhase_KeepsUnfinishedMerge(t *testing.T) {
 	repos[0].Status.ChangedFiles = 1
 
 	// ACT
-	result := sync(repos)
+	result := sync(t, repos)
 
 	// ASSERT
 	if _, err := os.Stat(filepath.Join(f.clone, ".git", "MERGE_HEAD")); err != nil {
@@ -119,7 +119,7 @@ func TestRunSyncPhase_RebaseConflictRestoresTheRepo(t *testing.T) {
 	repos := f.fetch()
 
 	// ACT
-	result := sync(repos)
+	result := sync(t, repos)
 
 	// ASSERT
 	repo := find(t, result, "clone")
@@ -225,7 +225,7 @@ func (f *fixture) fetch() []model.Repo {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	runner.RunFetchPhase(repos, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
+	runner.RunFetchPhase(f.t.Context(), repos, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
 	for _, r := range repos {
 		if r.Err != nil {
 			f.t.Fatalf("fetch %s: %v", r.Name, r.Err)
@@ -234,8 +234,9 @@ func (f *fixture) fetch() []model.Repo {
 	return repos
 }
 
-func sync(repos []model.Repo) []model.Repo {
-	runner.RunSyncPhase(repos, false, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
+func sync(t *testing.T, repos []model.Repo) []model.Repo {
+	t.Helper()
+	runner.RunSyncPhase(t.Context(), repos, false, make(chan struct{}, 5), func(i int, r model.Repo) { repos[i] = r })
 	return repos
 }
 

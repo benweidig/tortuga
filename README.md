@@ -113,6 +113,13 @@ tt --yes
     *   `i`: Incoming only (stash, pull+rebase, unstash)
     *   `n`: No sync (just show status)
 
+Tortuga skips repositories with an unfinished merge, rebase, cherry-pick or revert.
+If a rebase hits a conflict, Tortuga aborts it and restores your local changes.
+
+Press `Ctrl-C` to stop a run.
+Stashed changes are restored before Tortuga exits.
+A second `Ctrl-C` exits at once and can leave changes in `git stash`.
+
 ---
 
 ## Configuration
@@ -144,6 +151,8 @@ Use `--no-ignores` to override all ignore files in a single run.
 ### Git Credentials
 
 Tortuga performs operations asynchronously across multiple repositories, so it _cannot_ prompt for credentials interactively.
+A repository that needs a prompt fails with an error.
+A single fetch or push stops after 10 minutes.
 
 Ensure your Git credentials are configured via:
 

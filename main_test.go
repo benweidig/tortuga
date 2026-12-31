@@ -134,3 +134,35 @@ func TestParseConfig_NoIgnores(t *testing.T) {
 		t.Error("expected NoIgnores=true")
 	}
 }
+
+func TestParseConfig_FlagsAfterDirectory(t *testing.T) {
+	cfg, err := parseConfig([]string{"-m", "/some/path", "-n", "--jobs", "3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Dir != "/some/path" || !cfg.Monochrome || !cfg.AutoNo || cfg.Jobs != 3 {
+		t.Errorf("expected all flags to apply, got %+v", cfg)
+	}
+}
+
+func TestParseConfig_ConflictAcrossDirectory(t *testing.T) {
+	if _, err := parseConfig([]string{"-y", "/some/path", "-n"}); err == nil {
+		t.Fatal("expected error for -y and -n around the directory")
+	}
+}
+
+func TestParseConfig_RejectsSecondDirectory(t *testing.T) {
+	if _, err := parseConfig([]string{"/one", "/two"}); err == nil {
+		t.Fatal("expected error for a second directory")
+	}
+}
+
+func TestParseConfig_DoubleDashEndsFlags(t *testing.T) {
+	cfg, err := parseConfig([]string{"-m", "--", "-dir"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Dir != "-dir" {
+		t.Errorf("expected Dir=-dir, got %q", cfg.Dir)
+	}
+}

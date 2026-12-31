@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/benweidig/tortuga/internal/git"
 	"github.com/benweidig/tortuga/internal/model"
@@ -284,7 +286,7 @@ func TestRebase_FastForward(t *testing.T) {
 	// Fetch so @{u} is up to date (mirrors real Phase 1 → Phase 2 flow)
 	must(t, run(cloneDir, "git", "fetch"))
 
-	gitErr := git.Rebase(cloneDir)
+	gitErr := git.Rebase(t.Context(), cloneDir)
 	if gitErr != nil {
 		t.Fatalf("Rebase: %v", gitErr)
 	}
@@ -319,7 +321,7 @@ func TestRebase_Conflict(t *testing.T) {
 	// Fetch so @{u} is up to date (mirrors real Phase 1 → Phase 2 flow)
 	must(t, run(cloneDir, "git", "fetch"))
 
-	gitErr := git.Rebase(cloneDir)
+	gitErr := git.Rebase(t.Context(), cloneDir)
 	if gitErr == nil {
 		t.Fatal("expected Rebase to fail on conflicting changes")
 	}
@@ -346,7 +348,7 @@ func TestRebase_KeepsUnfinishedRebase(t *testing.T) {
 	}
 
 	// ACT
-	gitErr := git.Rebase(dir)
+	gitErr := git.Rebase(t.Context(), dir)
 
 	// ASSERT
 	if gitErr == nil || gitErr.Kind != model.ErrInProgress {
@@ -392,7 +394,7 @@ func TestPush(t *testing.T) {
 	must(t, run(cloneDir, "git", "add", "."))
 	must(t, run(cloneDir, "git", "commit", "-m", "new"))
 
-	gitErr := git.Push(cloneDir)
+	gitErr := git.Push(t.Context(), cloneDir)
 	if gitErr != nil {
 		t.Fatalf("Push: %v", gitErr)
 	}
@@ -430,7 +432,7 @@ func TestFetch(t *testing.T) {
 		t.Errorf("expected behind=0 before fetch, got %d", behindBefore)
 	}
 
-	gitErr := git.Fetch(cloneDir)
+	gitErr := git.Fetch(t.Context(), cloneDir)
 	if gitErr != nil {
 		t.Fatalf("Fetch: %v", gitErr)
 	}
@@ -443,6 +445,56 @@ func TestFetch(t *testing.T) {
 	if behindAfter != 1 {
 		t.Errorf("expected behind=1 after fetch, got %d", behindAfter)
 	}
+}
+
+func TestFetch_DoesNotAskForCredentials(t *testing.T) {
+	// ARRANGE
+	dir := t.TempDir()
+	initRepo(t, dir)
+	seen := filepath.Join(t.TempDir(), "seen")
+	useSSHCommand(t, dir, "echo \"$GIT_TERMINAL_PROMPT\" > '"+seen+"'; exit 1")
+
+	// ACT
+	gitErr := git.Fetch(t.Context(), dir)
+
+	// ASSERT
+	if gitErr == nil {
+		t.Error("expected the fetch to fail")
+	}
+	content, err := os.ReadFile(seen)
+	must(t, err)
+	if strings.TrimSpace(string(content)) != "0" {
+		t.Errorf("expected GIT_TERMINAL_PROMPT=0, got %q", content)
+	}
+}
+
+func TestFetch_TimesOut(t *testing.T) {
+	// ARRANGE
+	dir := t.TempDir()
+	initRepo(t, dir)
+	useSSHCommand(t, dir, "sleep 10")
+	defer git.SetNetworkTimeout(200 * time.Millisecond)()
+	start := time.Now()
+
+	// ACT
+	gitErr := git.Fetch(t.Context(), dir)
+
+	// ASSERT
+	if gitErr == nil || gitErr.Kind != model.ErrTimeout {
+		t.Errorf("expected ErrTimeout, got %v", gitErr)
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("expected ssh to be stopped, took %v", elapsed)
+	}
+}
+
+// useSSHCommand adds an SSH remote whose connection runs the given script.
+func useSSHCommand(t *testing.T, dir, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ssh.sh")
+	must(t, os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0755))
+	t.Setenv("GIT_SSH_COMMAND", path)
+	must(t, run(dir, "git", "remote", "add", "origin", "ssh://git@example.invalid/x.git"))
 }
 
 // --- ClassifyError ---

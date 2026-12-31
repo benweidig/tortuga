@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"golang.org/x/term"
@@ -29,14 +29,6 @@ type Config struct {
 }
 
 func parseConfig(args []string) (Config, error) {
-	// Pre-process args: replace --foo with -foo so the standard flag package
-	// accepts both short (-m) and long (--monochrome) forms.
-	for i, arg := range args {
-		if strings.HasPrefix(arg, "--") {
-			args[i] = arg[1:]
-		}
-	}
-
 	fs := flag.NewFlagSet("tt", flag.ContinueOnError)
 
 	var cfg Config
@@ -69,7 +61,8 @@ func parseConfig(args []string) (Config, error) {
 		fmt.Fprintf(os.Stderr, "      --version        print version and exit\n")
 	}
 
-	if err := fs.Parse(args); err != nil {
+	dirs, err := parseInterspersed(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cfg, err
 		}
@@ -100,8 +93,12 @@ func parseConfig(args []string) (Config, error) {
 		return cfg, fmt.Errorf("--jobs must be at least 1")
 	}
 
-	if fs.NArg() > 0 {
-		cfg.Dir = fs.Arg(0)
+	if len(dirs) > 1 {
+		return cfg, fmt.Errorf("only one directory is allowed, got %q", dirs)
+	}
+
+	if len(dirs) == 1 {
+		cfg.Dir = dirs[0]
 	} else {
 		wd, err := os.Getwd()
 
@@ -113,6 +110,30 @@ func parseConfig(args []string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// parseInterspersed parses flags before and after positional arguments and
+// returns the positional ones. The flag package stops at the first of them.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return positional, nil
+		}
+
+		// Everything after "--" is positional, even with a leading hyphen.
+		if parsed := len(args) - len(rest); parsed > 0 && args[parsed-1] == "--" {
+			return append(positional, rest...), nil
+		}
+
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
 }
 
 func main() {
@@ -141,11 +162,19 @@ func main() {
 	writer := ui.NewStdoutWriter()
 	renderer := ui.NewRenderer(writer, cfg.Monochrome)
 
-	setupSignalHandler()
+	ctx := interruptContext()
 
-	repos, _ = ui.RunFetchPhase(repos, sem, renderer)
+	repos, _ = ui.RunFetchPhase(ctx, repos, sem, renderer)
 
-	action := resolveAction(cfg, repos)
+	if ctx.Err() != nil {
+		os.Exit(1)
+	}
+
+	action := resolveAction(ctx, cfg, repos)
+
+	if ctx.Err() != nil {
+		os.Exit(1)
+	}
 
 	if action == ui.ActionNone {
 		os.Exit(exitCode(repos))
@@ -154,16 +183,16 @@ func main() {
 	filtered := ui.FilterRepos(repos, action)
 	if len(filtered) == 0 {
 		fmt.Println("Nothing to do.")
-		os.Exit(0)
+		os.Exit(exitCode(repos))
 	}
 
 	renderer.StartFresh()
 
 	fmt.Println()
 
-	ui.RunSyncPhase(filtered, action, sem, renderer)
+	ui.RunSyncPhase(ctx, filtered, action, sem, renderer)
 
-	if anyErrors(repos) || anyErrors(filtered) {
+	if ctx.Err() != nil || anyErrors(repos) || anyErrors(filtered) {
 		os.Exit(1)
 	}
 
@@ -172,7 +201,7 @@ func main() {
 
 // resolveAction determines what the user wants to do: honour flags first, then
 // check whether stdout is a TTY (piped output implies -n), then prompt.
-func resolveAction(cfg Config, repos []model.Repo) ui.Action {
+func resolveAction(ctx context.Context, cfg Config, repos []model.Repo) ui.Action {
 	if cfg.AutoNo {
 		return ui.ActionNone
 	}
@@ -199,7 +228,7 @@ func resolveAction(cfg Config, repos []model.Repo) ui.Action {
 	}
 	defer tty.Close()
 
-	action, err := ui.AskAction(tty, repos)
+	action, err := ui.AskAction(ctx, tty, repos)
 	if err != nil {
 		return ui.ActionNone
 	}
@@ -207,19 +236,24 @@ func resolveAction(cfg Config, repos []model.Repo) ui.Action {
 	return action
 }
 
-// setupSignalHandler ensures a clean exit on SIGINT/SIGTERM. A newline is
-// printed so the shell prompt appears on a fresh line even if the signal fires
-// mid-render or during the raw-mode prompt.
-func setupSignalHandler() {
-	sigs := make(chan os.Signal, 1)
+// interruptContext returns a context that the first SIGINT, SIGTERM or SIGHUP
+// cancels. The running phase then stops and restores stashed changes. A second
+// signal exits at once.
+func interruptContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 2)
 
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
 	go func() {
 		<-sigs
-		fmt.Fprintln(os.Stdout)
+		cancel()
+		<-sigs
+		fmt.Fprintln(os.Stderr, "\ntt: stopped - local changes may still be in git stash")
 		os.Exit(1)
 	}()
+
+	return ctx
 }
 
 func anyErrors(repos []model.Repo) bool {

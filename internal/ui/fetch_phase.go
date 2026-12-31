@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-func RunFetchPhase(repos []model.Repo, sem chan struct{}, renderer *Renderer) ([]model.Repo, error) {
+func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, renderer *Renderer) ([]model.Repo, error) {
 	// mu guards both repos and all renderer calls. The spinner goroutine and the
 	// runner callback run concurrently; without the mutex a ticker-driven partial
 	// update could interleave with a callback-driven one, leaving the cursor in
@@ -41,7 +42,7 @@ func RunFetchPhase(repos []model.Repo, sem chan struct{}, renderer *Renderer) ([
 	// runner.RunFetchPhase blocks until all repos are done and calls the callback
 	// serially, so the callback itself needs no additional synchronisation beyond
 	// the shared mu.
-	runner.RunFetchPhase(repos, sem, func(idx int, repo model.Repo) {
+	runner.RunFetchPhase(ctx, repos, sem, func(idx int, repo model.Repo) {
 		mu.Lock()
 		repos[idx] = repo
 		renderer.RenderRowUpdate(idx, repos, spinnerFrames[spinnerIdx])

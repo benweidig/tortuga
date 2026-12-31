@@ -7,6 +7,7 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,14 +16,56 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/benweidig/tortuga/internal/model"
 )
 
-// runGit executes a git command in the given directory and returns stdout and stderr.
+// networkTimeout limits a single fetch or push.
+var networkTimeout = 10 * time.Minute
+
+// killDelay is how long a stopped git command may take to clean up.
+const killDelay = 5 * time.Second
+
+// runGit executes a local git command in the given directory and returns stdout
+// and stderr. It is never interrupted, so it cannot leave a repo half changed.
 func runGit(path string, args ...string) (stdout, stderr string, err error) {
+	return runGitContext(context.Background(), path, args...)
+}
+
+// runNetwork executes a git command that talks to a remote. It stops when ctx
+// is cancelled or after networkTimeout.
+func runNetwork(ctx context.Context, path, step string, args ...string) *model.GitError {
+	timeoutCtx, cancel := context.WithTimeout(ctx, networkTimeout)
+	defer cancel()
+
+	_, stderr, err := runGitContext(timeoutCtx, path, args...)
+
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return interrupted(step)
+	case timeoutCtx.Err() != nil:
+		return &model.GitError{
+			Kind:    model.ErrTimeout,
+			Message: fmt.Sprintf("%s timed out after %s", step, networkTimeout),
+		}
+	default:
+		return ClassifyError(stderr, step)
+	}
+}
+
+func interrupted(step string) *model.GitError {
+	return &model.GitError{Kind: model.ErrInterrupted, Message: step + " interrupted"}
+}
+
+func runGitContext(ctx context.Context, path string, args ...string) (stdout, stderr string, err error) {
 	var outBuf, errBuf bytes.Buffer
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = killDelay
+	detach(cmd)
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	err = cmd.Run()
@@ -65,14 +108,8 @@ func UpstreamBranch(path string) (string, error) {
 }
 
 // Fetch runs "git fetch --quiet" against all remotes in the repo.
-func Fetch(path string) *model.GitError {
-	_, stderr, err := runGit(path, "fetch", "--quiet")
-
-	if err != nil {
-		return ClassifyError(stderr, "fetch")
-	}
-
-	return nil
+func Fetch(ctx context.Context, path string) *model.GitError {
+	return runNetwork(ctx, path, "fetch", "fetch", "--quiet")
 }
 
 // AheadBehind returns the number of local commits not yet pushed (ahead, via
@@ -233,8 +270,13 @@ func latestStash(path string) string {
 //
 // A rebase that stops halfway is aborted, so the branch is back at its previous
 // commit when Rebase fails. An operation that was already unfinished is left
-// alone and reported as ErrInProgress.
-func Rebase(path string) *model.GitError {
+// alone and reported as ErrInProgress. Cancelling ctx prevents the rebase from
+// starting, but does not stop a running one.
+func Rebase(ctx context.Context, path string) *model.GitError {
+	if ctx.Err() != nil {
+		return interrupted("rebase")
+	}
+
 	if gitErr := CheckNotInProgress(path); gitErr != nil {
 		return gitErr
 	}
@@ -287,14 +329,8 @@ func CheckNotInProgress(path string) *model.GitError {
 }
 
 // Push runs "git push" using the default remote and tracking branch.
-func Push(path string) *model.GitError {
-	_, stderr, err := runGit(path, "push")
-
-	if err != nil {
-		return ClassifyError(stderr, "push")
-	}
-
-	return nil
+func Push(ctx context.Context, path string) *model.GitError {
+	return runNetwork(ctx, path, "push", "push")
 }
 
 // StashPop restores the stash entry with the given commit, as returned by

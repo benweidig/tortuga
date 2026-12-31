@@ -12,7 +12,7 @@ import (
 func ClassifyError(stderr, step string) *model.GitError {
 	s := stderr
 
-	if containsAny(s, "Authentication failed", "Permission denied (publickey)", "could not read Username") {
+	if containsAny(s, "Authentication failed", "Permission denied (", "could not read Username", "could not read Password") {
 		return &model.GitError{
 			Kind:    model.ErrAuthFailed,
 			Message: "authentication failed — check credentials",

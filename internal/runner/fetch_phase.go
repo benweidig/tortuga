@@ -4,6 +4,7 @@
 package runner
 
 import (
+	"context"
 	"sync"
 
 	"github.com/benweidig/tortuga/internal/git"
@@ -20,8 +21,9 @@ type repoUpdate struct {
 
 // RunFetchPhase concurrently fetches status for every repo and calls onUpdate after
 // each state change. It blocks until all repos are done. onUpdate is always
-// called serially — the caller does not need to synchronise it.
-func RunFetchPhase(repos []model.Repo, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
+// called serially - the caller does not need to synchronise it. Cancelling ctx
+// stops running fetches and lets the remaining ones fail.
+func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
 	updates := make(chan repoUpdate, len(repos))
 	locks := repoLocks(repos)
 
@@ -39,7 +41,7 @@ func RunFetchPhase(repos []model.Repo, sem chan struct{}, onUpdate func(idx int,
 			repo.FetchStatus = model.FetchRunning
 			updates <- repoUpdate{i, repo}
 
-			if gitErr := git.Fetch(repo.Path); gitErr != nil {
+			if gitErr := git.Fetch(ctx, repo.Path); gitErr != nil {
 				repo.FetchStatus = model.FetchError
 				repo.Err = gitErr
 				updates <- repoUpdate{i, repo}

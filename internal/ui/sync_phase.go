@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -47,7 +49,8 @@ func FilterRepos(repos []model.Repo, action Action) []model.Repo {
 // AskAction reads keypresses from the tty and returns the chosen action.
 // The terminal is put into raw mode so no Enter is required.
 // Pressing '?' shows an explanation and re-renders the prompt.
-func AskAction(tty *os.File, repos []model.Repo) (Action, error) {
+// Cancelling ctx ends the prompt and restores the terminal.
+func AskAction(ctx context.Context, tty *os.File, repos []model.Repo) (Action, error) {
 	summary := buildPromptSummary(FilterRepos(repos, ActionSync))
 
 	ttyOut := termenv.NewOutput(tty)
@@ -67,13 +70,21 @@ func AskAction(tty *os.File, repos []model.Repo) (Action, error) {
 	}
 	defer term.Restore(int(tty.Fd()), oldState)
 
-	buf := make([]byte, 1)
+	keys := readKeys(tty)
 	for {
-		if _, err := tty.Read(buf); err != nil {
-			return ActionNone, err
+		var key byte
+		select {
+		case <-ctx.Done():
+			fmt.Fprint(tty, "\r\n")
+			return ActionNone, ctx.Err()
+		case k, ok := <-keys:
+			if !ok {
+				return ActionNone, errors.New("terminal closed")
+			}
+			key = k
 		}
 
-		switch buf[0] {
+		switch key {
 		case 'y', 'Y', '\r', '\n':
 			fmt.Fprint(tty, "\r\n")
 			return ActionSync, nil
@@ -101,6 +112,23 @@ func AskAction(tty *os.File, repos []model.Repo) (Action, error) {
 	}
 }
 
+// readKeys sends each byte read from the tty and closes the channel when reading
+// fails. A blocked read cannot be cancelled, so its goroutine lives until exit.
+func readKeys(tty *os.File) <-chan byte {
+	keys := make(chan byte)
+	go func() {
+		defer close(keys)
+		buf := make([]byte, 1)
+		for {
+			if _, err := tty.Read(buf); err != nil {
+				return
+			}
+			keys <- buf[0]
+		}
+	}()
+	return keys
+}
+
 // buildPromptSummary returns a compact summary of total ahead/behind commits
 // across all repos, e.g. "5↑ 8↓". Empty string if nothing pending.
 func buildPromptSummary(repos []model.Repo) string {
@@ -119,7 +147,7 @@ func buildPromptSummary(repos []model.Repo) string {
 	return strings.Join(parts, " ")
 }
 
-func RunSyncPhase(repos []model.Repo, action Action, sem chan struct{}, renderer *Renderer) {
+func RunSyncPhase(ctx context.Context, repos []model.Repo, action Action, sem chan struct{}, renderer *Renderer) {
 	// mu guards both repos and all renderer calls, same reasoning as RunFetchPhase.
 	var mu sync.Mutex
 	spinnerIdx := 0
@@ -147,7 +175,7 @@ func RunSyncPhase(repos []model.Repo, action Action, sem chan struct{}, renderer
 	// runner.RunSyncPhase blocks until all repos are done and calls the callback
 	// serially, so the callback itself needs no additional synchronisation beyond
 	// the shared mu.
-	runner.RunSyncPhase(repos, action == ActionSync, sem, func(idx int, repo model.Repo) {
+	runner.RunSyncPhase(ctx, repos, action == ActionSync, sem, func(idx int, repo model.Repo) {
 		mu.Lock()
 		repos[idx] = repo
 		renderer.RenderRowUpdate(idx, repos, spinnerFrames[spinnerIdx])

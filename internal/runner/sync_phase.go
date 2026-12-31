@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"sync"
 
 	"github.com/benweidig/tortuga/internal/git"
@@ -10,7 +11,9 @@ import (
 // RunSyncPhase concurrently executes sync work for every repo and calls onUpdate
 // after each step. push controls whether ahead commits are pushed.
 // Blocks until all repos are done. onUpdate is always called serially.
-func RunSyncPhase(repos []model.Repo, push bool, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
+// Cancelling ctx stops running pushes and starts no further step, but stashed
+// changes are still restored.
+func RunSyncPhase(ctx context.Context, repos []model.Repo, push bool, sem chan struct{}, onUpdate func(idx int, repo model.Repo)) {
 	updates := make(chan repoUpdate, len(repos))
 	locks := repoLocks(repos)
 
@@ -25,7 +28,7 @@ func RunSyncPhase(repos []model.Repo, push bool, sem chan struct{}, onUpdate fun
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			runWork(i, repo, push, updates)
+			runWork(ctx, i, repo, push, updates)
 		})
 	}
 
@@ -39,7 +42,14 @@ func RunSyncPhase(repos []model.Repo, push bool, sem chan struct{}, onUpdate fun
 	}
 }
 
-func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
+func runWork(ctx context.Context, idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
+	if ctx.Err() != nil {
+		r.WorkStatus = model.WorkError
+		r.Err = &model.GitError{Kind: model.ErrInterrupted, Message: "sync interrupted"}
+		updates <- repoUpdate{idx, r}
+		return
+	}
+
 	// The user can start an operation after the fetch, while the prompt is open.
 	if gitErr := git.CheckNotInProgress(r.Path); gitErr != nil {
 		r.WorkStatus = model.WorkError
@@ -68,7 +78,7 @@ func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
 		r.WorkStatus = model.WorkPulling
 		updates <- repoUpdate{idx, r}
 
-		if gitErr := git.Rebase(r.Path); gitErr != nil {
+		if gitErr := git.Rebase(ctx, r.Path); gitErr != nil {
 			r.WorkStatus = model.WorkError
 			r.Err = gitErr
 			updates <- repoUpdate{idx, r}
@@ -83,7 +93,7 @@ func runWork(idx int, r model.Repo, push bool, updates chan<- repoUpdate) {
 		r.WorkStatus = model.WorkPushing
 		updates <- repoUpdate{idx, r}
 
-		if gitErr := git.Push(r.Path); gitErr != nil {
+		if gitErr := git.Push(ctx, r.Path); gitErr != nil {
 			r.WorkStatus = model.WorkError
 			r.Err = gitErr
 			updates <- repoUpdate{idx, r}
