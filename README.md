@@ -99,7 +99,7 @@ tt --yes
 1.  **Discovery**:\
     Tortuga scans the target directory according to a specific order:
     *   Root is itself a git repo
-    *   Direct children of root are git repos
+    *   Direct children of root are git repos, including links to repos
     *   Walk upward from root to find a parent repo
 
 2.  **Fetch**:\

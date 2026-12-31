@@ -27,6 +27,12 @@ var ErrNoRepos = errors.New("no git repositories found")
 // A root that is not a directory is an error, so a mistyped path never selects
 // a parent repo.
 func FindRepos(root string, noIgnores bool) ([]model.Repo, error) {
+	// The upward search needs all parent directories in the path.
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve directory: %w", err)
+	}
+
 	if info, err := os.Stat(root); err != nil {
 		return nil, fmt.Errorf("cannot open directory: %w", err)
 	} else if !info.IsDir() {
@@ -84,20 +90,39 @@ func isGitRepo(path string) bool {
 }
 
 // gitChildren returns the paths of direct children of root that are git repos,
-// in the order returned by os.ReadDir (alphabetical).
+// in the order returned by os.ReadDir (alphabetical). Links to repos are
+// included, unless the same repo is already in the result.
 func gitChildren(root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
 
+	// Real directories are collected first, so they win over links to them.
+	seen := make(map[string]bool)
+	for _, e := range entries {
+		if e.IsDir() {
+			if target, err := filepath.EvalSymlinks(filepath.Join(root, e.Name())); err == nil {
+				seen[target] = true
+			}
+		}
+	}
+
 	var paths []string
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-
 		child := filepath.Join(root, e.Name())
+
+		if !e.IsDir() {
+			if e.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+
+			target, err := filepath.EvalSymlinks(child)
+			if err != nil || seen[target] {
+				continue
+			}
+			seen[target] = true
+		}
 
 		if isGitRepo(child) {
 			paths = append(paths, child)

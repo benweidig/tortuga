@@ -62,7 +62,9 @@ func interrupted(step string) *model.GitError {
 func runGitContext(ctx context.Context, path string, args ...string) (stdout, stderr string, err error) {
 	var outBuf, errBuf bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// ClassifyError needs English messages. LC_ALL would also change the encoding
+	// that hooks use, LANGUAGE does not.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LANGUAGE=C")
 	cmd.WaitDelay = killDelay
 	detach(cmd)
 	cmd.Stdout = &outBuf
@@ -79,16 +81,13 @@ func IsAvailable() error {
 }
 
 // LocalBranch returns the name of the currently checked-out branch. Returns an
-// error when the repo is in detached-HEAD state (branch name would be "HEAD").
+// error when the repo is in detached-HEAD state. The branch can still be without
+// commits.
 func LocalBranch(path string) (string, error) {
-	stdout, _, err := runGit(path, "rev-parse", "--abbrev-ref", "HEAD")
+	stdout, _, err := runGit(path, "symbolic-ref", "--quiet", "--short", "HEAD")
 
 	if err != nil {
-		return "", err
-	}
-
-	if stdout == "HEAD" {
-		return stdout, errors.New("detached HEAD")
+		return "", errors.New("detached HEAD")
 	}
 
 	return stdout, nil

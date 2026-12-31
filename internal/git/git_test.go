@@ -544,3 +544,40 @@ func TestClassifyError_Unknown(t *testing.T) {
 		t.Errorf("unexpected message: %q", e.Message)
 	}
 }
+
+func TestClassifyError_Messages(t *testing.T) {
+	const unreachable = "could not reach remote"
+	tests := []struct{ name, stderr, step, want string }{
+		{"ssh refused", "ssh: connect to host h port 22: Connection refused\nfatal: Could not read from remote repository.", "fetch", unreachable},
+		{"https refused", "fatal: unable to access 'https://h/': Failed to connect to h port 443 after 1 ms: Couldn't connect to server", "fetch", unreachable},
+		{"no route", "ssh: connect to host h port 22: No route to host", "fetch", unreachable},
+		{"remote hook", "remote: policy text\nTo /r\n ! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs", "push", "push rejected by remote - pre-receive hook declined"},
+		{"rebase progress", "Rebasing (1/2)\rRebasing (2/2)\rerror: gpg failed to sign the data", "rebase", "error: gpg failed to sign the data"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := git.ClassifyError(tt.stderr, tt.step).Message; got != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+		})
+	}
+}
+
+func TestFetch_AsksForEnglishMessages(t *testing.T) {
+	// ARRANGE
+	dir := t.TempDir()
+	initRepo(t, dir)
+	seen := filepath.Join(t.TempDir(), "seen")
+	t.Setenv("LANGUAGE", "de")
+	useSSHCommand(t, dir, "echo \"$LANGUAGE\" > '"+seen+"'; exit 1")
+
+	// ACT
+	git.Fetch(t.Context(), dir)
+
+	// ASSERT
+	content, err := os.ReadFile(seen)
+	must(t, err)
+	if strings.TrimSpace(string(content)) != "C" {
+		t.Errorf("expected LANGUAGE=C, got %q", content)
+	}
+}

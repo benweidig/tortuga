@@ -1,16 +1,28 @@
 package git
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/benweidig/tortuga/internal/model"
 )
+
+// remoteRejection matches the reason in "! [remote rejected] main -> main (reason)".
+var remoteRejection = regexp.MustCompile(`\[remote rejected\].*\((.+)\)`)
 
 // ClassifyError maps git stderr output to a GitError with a human-readable message.
 // step is the operation name ("fetch", "pull", "push", "stash", "stash pop") and is
 // used to disambiguate patterns that can appear in multiple contexts.
 func ClassifyError(stderr, step string) *model.GitError {
 	s := stderr
+
+	// The output of a remote hook can contain any text, so this comes first.
+	if match := remoteRejection.FindStringSubmatch(s); match != nil {
+		return &model.GitError{
+			Kind:    model.ErrPushRejected,
+			Message: "push rejected by remote - " + match[1],
+		}
+	}
 
 	if containsAny(s, "Authentication failed", "Permission denied (", "could not read Username", "could not read Password") {
 		return &model.GitError{
@@ -26,7 +38,8 @@ func ClassifyError(stderr, step string) *model.GitError {
 		}
 	}
 
-	if containsAny(s, "Could not resolve host", "Connection timed out", "unable to connect") {
+	if containsAny(s, "Could not resolve host", "Connection timed out", "Operation timed out", "unable to connect",
+		"Connection refused", "Failed to connect to", "No route to host", "Network is unreachable") {
 		return &model.GitError{
 			Kind:    model.ErrNoNetwork,
 			Message: "could not reach remote",
@@ -80,11 +93,12 @@ func containsAny(s string, substrings ...string) bool {
 	return false
 }
 
+// firstLine returns the first line that is neither empty nor rebase progress.
 func firstLine(s string) string {
-	for line := range strings.SplitSeq(s, "\n") {
+	for line := range strings.FieldsFuncSeq(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
 		line = strings.TrimSpace(line)
 
-		if line != "" {
+		if line != "" && !strings.HasPrefix(line, "Rebasing (") {
 			return line
 		}
 	}

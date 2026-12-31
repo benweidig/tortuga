@@ -33,7 +33,7 @@ const (
 	ErrNoNetwork                          // DNS/TCP failure reaching remote
 	ErrNotFastForward                     // rebase cannot proceed; branches diverged
 	ErrStashConflict                      // stash pop produced merge conflicts
-	ErrPushRejected                       // remote rejected the push (non-fast-forward)
+	ErrPushRejected                       // remote rejected the push (non-fast-forward or a hook)
 	ErrNoUpstream                         // no tracking branch configured
 	ErrRebaseConflict                     // rebase stopped on conflicting changes
 	ErrInProgress                         // a merge, rebase, cherry-pick or revert is unfinished

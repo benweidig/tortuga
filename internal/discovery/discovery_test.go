@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/benweidig/tortuga/internal/discovery"
@@ -312,5 +313,66 @@ func TestFindRepos_InvalidRootDoesNotUseAncestor(t *testing.T) {
 				t.Errorf("expected an error, got %v", repos)
 			}
 		})
+	}
+}
+
+func TestFindRepos_RelativeRootBelowRepo(t *testing.T) {
+	// ARRANGE
+	root := t.TempDir()
+	initRepo(t, root)
+	sub := filepath.Join(root, "sub")
+	must(t, os.Mkdir(sub, 0755))
+	t.Chdir(sub)
+
+	// ACT
+	repos, err := discovery.FindRepos(".", false)
+
+	// ASSERT
+	must(t, err)
+	if len(repos) != 1 || repos[0].Name != filepath.Base(root) {
+		t.Errorf("expected the parent repo %s, got %v", root, repos)
+	}
+}
+
+func TestFindRepos_BranchNameWithoutCommits(t *testing.T) {
+	root := t.TempDir()
+	must(t, run(root, "git", "init", "-b", "unborn"))
+
+	repos, err := discovery.FindRepos(root, false)
+
+	must(t, err)
+	if repos[0].Branch != "unborn" {
+		t.Errorf("expected branch unborn, got %q", repos[0].Branch)
+	}
+}
+
+// --- Symlinks ---
+
+func TestFindRepos_Symlinks(t *testing.T) {
+	// ARRANGE
+	root, outside := t.TempDir(), t.TempDir()
+	linked, ignored, direct := filepath.Join(outside, "linked"), filepath.Join(outside, "ignored"), filepath.Join(root, "direct")
+	for _, dir := range []string{linked, ignored, direct} {
+		must(t, os.Mkdir(dir, 0755))
+		initRepo(t, dir)
+	}
+	must(t, os.WriteFile(filepath.Join(ignored, ".tortugaignore"), nil, 0644))
+	must(t, os.Symlink(linked, filepath.Join(root, "a-link")))
+	must(t, os.Symlink(linked, filepath.Join(root, "b-same-link")))
+	must(t, os.Symlink(direct, filepath.Join(root, "c-link-to-direct")))
+	must(t, os.Symlink(ignored, filepath.Join(root, "d-ignored")))
+	must(t, os.Symlink(filepath.Join(outside, "missing"), filepath.Join(root, "e-broken")))
+
+	// ACT
+	repos, err := discovery.FindRepos(root, false)
+
+	// ASSERT
+	must(t, err)
+	var names []string
+	for _, r := range repos {
+		names = append(names, r.Name)
+	}
+	if want := []string{"a-link", "direct"}; !slices.Equal(names, want) {
+		t.Errorf("expected %v, got %v", want, names)
 	}
 }
