@@ -174,7 +174,9 @@ func RunSyncPhase(ctx context.Context, repos []model.Repo, action Action, sem ch
 		}
 	})
 
+	mu.Lock()
 	renderer.Render(repos, spinnerFrames[0])
+	mu.Unlock()
 
 	// runner.RunSyncPhase blocks until all repos are done and calls the callback
 	// serially, so the callback itself needs no additional synchronisation beyond

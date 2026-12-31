@@ -79,6 +79,28 @@ func TestRun_InterruptRestoresLocalChanges(t *testing.T) {
 	}
 }
 
+func TestRun_PipedOutputIsPlain(t *testing.T) {
+	// ARRANGE
+	clone := newClone(t)
+	writeFile(t, filepath.Join(clone, "local"), "committed")
+	gitRun(t, clone, "add", ".")
+	gitRun(t, clone, "commit", "-m", "local")
+
+	// ACT
+	out, err := ttCommand("-y", clone).CombinedOutput()
+
+	// ASSERT
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.ContainsAny(string(out), "\x1b\r⠋") {
+		t.Errorf("expected no control codes or spinner, got %q", out)
+	}
+	if tables := strings.Count(string(out), "REPOSITORY"); tables != 2 {
+		t.Errorf("expected one table per phase, got %d\n%s", tables, out)
+	}
+}
+
 func ttCommand(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")

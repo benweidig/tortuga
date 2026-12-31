@@ -18,6 +18,7 @@ import (
 type Renderer struct {
 	writer        *StdoutWriter
 	output        *termenv.Output
+	live          bool // stdout is a terminal, so output can be redrawn in place
 	hasContent    bool
 	colWidths     []int // remembered from last render, applied as minimums
 	lastHeight    int
@@ -33,35 +34,49 @@ func NewRenderer(writer *StdoutWriter, monochrome bool) *Renderer {
 	// NewOutput targets the writer so all styled strings flow through the
 	// StdoutWriter buffer and are flushed together.
 	output := termenv.NewOutput(writer, termenv.WithProfile(profile))
-	return &Renderer{writer: writer, output: output}
+	return &Renderer{
+		writer: writer,
+		output: output,
+		live:   term.IsTerminal(int(os.Stdout.Fd())),
+	}
+}
+
+func terminalSize() (width, height int) {
+	width, height, _ = term.GetSize(int(os.Stdout.Fd()))
+	if height == 0 {
+		height = 24
+	}
+	return width, height
 }
 
 // Render resets the previous output (if any) and draws the current table.
 // spinnerFrame is the active braille frame, or "" when fetch is complete.
+// Without a terminal it prints nothing, and only RenderFull prints the table.
 func (r *Renderer) Render(repos []model.Repo, spinnerFrame string) {
+	if !r.live {
+		return
+	}
+
 	if r.hasContent {
 		r.writer.Reset()
 	}
 
-	width, height, _ := term.GetSize(int(os.Stdout.Fd()))
-	if height == 0 {
-		height = 24
-	}
+	width, height := terminalSize()
 	r.lastHeight = height
 	r.lastWidth = width
 
-	r.renderTable(repos, spinnerFrame, height)
+	r.renderTable(repos, spinnerFrame, height, liveWidth(width))
 	r.writer.Flush()
 	r.hasContent = true
 }
 
 // RenderFull resets the previous output and draws the complete table without
-// height-based truncation.
+// truncation, so long names stay readable.
 func (r *Renderer) RenderFull(repos []model.Repo) {
 	if r.hasContent {
 		r.writer.Reset()
 	}
-	r.renderTable(repos, "", math.MaxInt)
+	r.renderTable(repos, "", math.MaxInt, 0)
 	r.writer.Flush()
 	r.hasContent = true
 }
@@ -106,8 +121,15 @@ func (r *Renderer) RenderErrors(repos []model.Repo) {
 	r.writer.Flush()
 }
 
-// renderTable writes the full table to the writer.
-func (r *Renderer) renderTable(repos []model.Repo, spinnerFrame string, termHeight int) {
+// liveWidth is the widest line that can be redrawn in place. It leaves the last
+// column free, because clearing the rest of a full line erases its last character.
+func liveWidth(termWidth int) int {
+	return max(termWidth-1, 0)
+}
+
+// renderTable writes the full table to the writer. Lines are cut to maxWidth,
+// unless it is 0.
+func (r *Renderer) renderTable(repos []model.Repo, spinnerFrame string, termHeight, maxWidth int) {
 	table := newColumnizer()
 	table.setMinWidths(r.colWidths)
 	table.AddRow(
@@ -141,11 +163,13 @@ func (r *Renderer) renderTable(repos []model.Repo, spinnerFrame string, termHeig
 	}
 
 	r.colWidths = table.columnWidths()
-	fmt.Fprint(r.writer, table.String())
+	for line := range strings.Lines(table.String()) {
+		fmt.Fprintln(r.writer, cutLine(strings.TrimSuffix(line, "\n"), maxWidth))
+	}
 
 	if truncated > 0 {
 		dim := r.output.String(fmt.Sprintf("... and %d more", truncated)).Faint().String()
-		fmt.Fprintln(r.writer, dim)
+		fmt.Fprintln(r.writer, cutLine(dim, maxWidth))
 	}
 }
 
@@ -168,7 +192,7 @@ func (r *Renderer) renderSingleRow(repo model.Repo, spinnerFrame string) string 
 	row := newColumnizer()
 	row.setMinWidths(r.colWidths)
 	row.AddRow(r.nameCell(repo), r.branchCell(repo), r.statusCell(repo, spinnerFrame))
-	return strings.TrimRight(row.String(), "\n")
+	return cutLine(strings.TrimRight(row.String(), "\n"), liveWidth(r.lastWidth))
 }
 
 // isSpinning reports whether a repo's status cell includes the spinner frame.
@@ -186,10 +210,7 @@ func (r *Renderer) RenderTick(repos []model.Repo, spinnerFrame string) {
 	if !r.hasContent {
 		return
 	}
-	width, height, _ := term.GetSize(int(os.Stdout.Fd()))
-	if height == 0 {
-		height = 24
-	}
+	width, height := terminalSize()
 	if height != r.lastHeight || width != r.lastWidth {
 		r.Render(repos, spinnerFrame)
 		return
@@ -209,10 +230,7 @@ func (r *Renderer) RenderRowUpdate(idx int, repos []model.Repo, spinnerFrame str
 	if !r.hasContent {
 		return
 	}
-	width, height, _ := term.GetSize(int(os.Stdout.Fd()))
-	if height == 0 {
-		height = 24
-	}
+	width, height := terminalSize()
 	if height != r.lastHeight || width != r.lastWidth {
 		r.Render(repos, spinnerFrame)
 		return

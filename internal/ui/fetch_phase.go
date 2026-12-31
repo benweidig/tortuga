@@ -37,7 +37,9 @@ func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, r
 		}
 	})
 
+	mu.Lock()
 	renderer.Render(repos, spinnerFrames[0])
+	mu.Unlock()
 
 	// runner.RunFetchPhase blocks until all repos are done and calls the callback
 	// serially, so the callback itself needs no additional synchronisation beyond
