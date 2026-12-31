@@ -103,7 +103,7 @@ tt --yes
     *   Walk upward from root to find a parent repo
 
 2.  **Fetch**:\
-    Parallel fetch from all remotes to check for updates
+    Parallel fetch from the upstream and push remotes of the current branch
 
 3.  **Status Display**:
     Real-time status showing incoming/outgoing commits and local changes
@@ -120,6 +120,12 @@ A rebase keeps local merge commits.
 A feature branch that tracks `main` but is already pushed under its own name is not rebased.
 A rebase would rewrite the pushed commits.
 New local commits are still pushed.
+
+With the row note `no push target`, Git cannot tell where to push the branch.
+Tortuga still rebases it, but never pushes it.
+
+Tortuga reads each repository again before it syncs it.
+If its branch or latest commit changed since the fetch, the repository is skipped.
 
 Press `Ctrl-C` to stop a run.
 Stashed changes are restored before Tortuga exits.

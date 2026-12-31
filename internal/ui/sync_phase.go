@@ -34,7 +34,7 @@ func FilterRepos(repos []model.Repo, action Action) []model.Repo {
 		}
 		switch action {
 		case ActionSync:
-			if r.Ahead > 0 || r.NeedsRebase() {
+			if r.NeedsPush() || r.NeedsRebase() {
 				filtered = append(filtered, r)
 			}
 		case ActionIncoming:
@@ -134,7 +134,9 @@ func readKeys(tty *os.File) <-chan byte {
 func buildPromptSummary(repos []model.Repo) string {
 	var totalAhead, totalBehind int
 	for _, r := range repos {
-		totalAhead += r.Ahead
+		if r.NeedsPush() {
+			totalAhead += r.Ahead
+		}
 		if r.NeedsRebase() {
 			totalBehind += r.Behind
 		}

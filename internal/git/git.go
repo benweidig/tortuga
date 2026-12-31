@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -95,82 +94,10 @@ func LocalBranch(path string) (string, error) {
 	return stdout, nil
 }
 
-// UpstreamBranch returns the full symbolic name of the upstream tracking branch
-// (e.g. "origin/main"). Returns an error if no upstream is configured.
-func UpstreamBranch(path string) (string, error) {
-	stdout, _, err := runGit(path, "rev-parse", "--symbolic-full-name", "--abbrev-ref", "@{u}")
-
-	if err != nil {
-		return "", err
-	}
-
-	return stdout, nil
-}
-
-// Fetch runs "git fetch --quiet" against all remotes in the repo.
-func Fetch(ctx context.Context, path string) *model.GitError {
-	return runNetwork(ctx, path, "fetch", "fetch", "--quiet")
-}
-
-// AheadBehind returns the number of local commits not yet pushed (ahead, via
-// @{push}) and remote commits not yet pulled (behind, via @{upstream}).
-// hasUpstream is false when no tracking branch is configured, in which case
-// ahead and behind are both 0.
-func AheadBehind(path string) (ahead, behind int, hasUpstream bool, err error) {
-	if _, err := UpstreamBranch(path); err != nil {
-		return 0, 0, false, nil
-	}
-
-	behind, err = revListCount(path, "HEAD..@{upstream}")
-	if err != nil {
-		return 0, 0, true, err
-	}
-
-	ahead, err = revListCount(path, "@{push}..HEAD")
-	if err != nil {
-		return 0, 0, true, err
-	}
-
-	return ahead, behind, true, nil
-}
-
-// PushedElsewhere reports whether the branch pushes to another branch than its
-// upstream, and that branch has commits the upstream lacks. This is the case for
-// a pushed feature branch that tracks main. Rebasing it would rewrite the pushed
-// commits, and the remote would reject the next push.
-func PushedElsewhere(path string) (bool, error) {
-	upstream, _, err := runGit(path, "rev-parse", "--symbolic-full-name", "@{upstream}")
-	if err != nil {
-		return false, err
-	}
-
-	push, _, err := runGit(path, "rev-parse", "--symbolic-full-name", "@{push}")
-	if err != nil {
-		return false, err
-	}
-
-	if push == upstream {
-		return false, nil
-	}
-
-	count, err := revListCount(path, "@{upstream}..@{push}")
-	return count > 0, err
-}
-
-func revListCount(path, rangeSpec string) (int, error) {
-	stdout, _, err := runGit(path, "rev-list", "--count", rangeSpec)
-
-	if err != nil {
-		return 0, err
-	}
-
-	n, err := strconv.Atoi(stdout)
-
-	if err != nil {
-		return 0, fmt.Errorf("unexpected rev-list output: %q", stdout)
-	}
-
-	return n, nil
+// Head returns the commit that is checked out.
+func Head(path string) (string, error) {
+	stdout, _, err := runGit(path, "rev-parse", "--verify", "--quiet", "HEAD")
+	return stdout, err
 }
 
 // GetStatus returns parsed status information for the repo.
@@ -317,7 +244,7 @@ func Rebase(ctx context.Context, path string) *model.GitError {
 	}
 
 	// A rebase also stops for other reasons, such as a failed commit signature.
-	if unmerged, _, _ := runGit(path, "ls-files", "--unmerged"); unmerged != "" {
+	if hasUnmergedFiles(path) {
 		gitErr = &model.GitError{
 			Kind:    model.ErrRebaseConflict,
 			Message: "rebase conflict - rebase aborted, rebase manually",
@@ -357,8 +284,13 @@ func Push(ctx context.Context, path string) *model.GitError {
 	return runNetwork(ctx, path, "push", "push")
 }
 
+func hasUnmergedFiles(path string) bool {
+	unmerged, _, _ := runGit(path, "ls-files", "--unmerged")
+	return unmerged != ""
+}
+
 // StashPop restores the stash entry with the given commit, as returned by
-// Stash. If a conflict occurs the working tree is left in a conflicted state
+// Stash. Staged changes are staged again where possible. If a conflict occurs the working tree is left in a conflicted state
 // and the stash entry is kept.
 func StashPop(path, commit string) *model.GitError {
 	list, stderr, err := runGit(path, "stash", "list", "--format=%H")
@@ -375,7 +307,14 @@ func StashPop(path, commit string) *model.GitError {
 		}
 	}
 
-	stdout, stderr, err := runGit(path, "stash", "pop", fmt.Sprintf("stash@{%d}", index))
+	entry := fmt.Sprintf("stash@{%d}", index)
+	stdout, stderr, err := runGit(path, "stash", "pop", "--index", entry)
+
+	if err != nil && !hasUnmergedFiles(path) {
+		// The staged changes conflict with the new commits. git has changed
+		// nothing yet, so restore everything as unstaged.
+		stdout, stderr, err = runGit(path, "stash", "pop", entry)
+	}
 
 	if err != nil {
 		// git stash pop writes CONFLICT lines to stdout, not stderr, so combine

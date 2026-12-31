@@ -41,54 +41,7 @@ func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, o
 			repo.FetchStatus = model.FetchRunning
 			updates <- repoUpdate{i, repo}
 
-			if gitErr := git.Fetch(ctx, repo.Path); gitErr != nil {
-				repo.FetchStatus = model.FetchError
-				repo.Err = gitErr
-				updates <- repoUpdate{i, repo}
-				return
-			}
-
-			ahead, behind, hasUpstream, err := git.AheadBehind(repo.Path)
-			if err != nil {
-				repo.FetchStatus = model.FetchError
-				repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
-				updates <- repoUpdate{i, repo}
-				return
-			}
-			repo.Ahead = ahead
-			repo.Behind = behind
-			repo.NoUpstream = !hasUpstream
-
-			if behind > 0 {
-				pushed, err := git.PushedElsewhere(repo.Path)
-				if err != nil {
-					repo.FetchStatus = model.FetchError
-					repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
-					updates <- repoUpdate{i, repo}
-					return
-				}
-				repo.PushedElsewhere = pushed
-			}
-
-			inProgress, err := git.InProgress(repo.Path)
-			if err != nil {
-				repo.FetchStatus = model.FetchError
-				repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
-				updates <- repoUpdate{i, repo}
-				return
-			}
-			repo.InProgress = inProgress
-
-			status, err := git.GetStatus(repo.Path)
-			if err != nil {
-				repo.FetchStatus = model.FetchError
-				repo.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
-				updates <- repoUpdate{i, repo}
-				return
-			}
-			repo.Status = status
-			repo.FetchStatus = model.FetchDone
-			updates <- repoUpdate{i, repo}
+			updates <- repoUpdate{i, fetchRepo(ctx, repo)}
 		})
 	}
 
@@ -100,4 +53,39 @@ func RunFetchPhase(ctx context.Context, repos []model.Repo, sem chan struct{}, o
 	for u := range updates {
 		onUpdate(u.index, u.repo)
 	}
+}
+
+// fetchRepo returns repo with the state after a fetch.
+func fetchRepo(ctx context.Context, repo model.Repo) model.Repo {
+	failed := func(gitErr *model.GitError) model.Repo {
+		repo.FetchStatus = model.FetchError
+		repo.Err = gitErr
+		return repo
+	}
+	unknown := func(err error) model.Repo {
+		return failed(&model.GitError{Kind: model.ErrUnknown, Message: err.Error()})
+	}
+
+	if gitErr := git.Fetch(ctx, repo.Path); gitErr != nil {
+		return failed(gitErr)
+	}
+
+	// A repo without commits has no head and no upstream to sync with.
+	repo.Head, _ = git.Head(repo.Path)
+
+	var err error
+	if repo.Tracking, err = git.Tracking(repo.Path); err != nil {
+		return unknown(err)
+	}
+
+	if repo.InProgress, err = git.InProgress(repo.Path); err != nil {
+		return unknown(err)
+	}
+
+	if repo.Status, err = git.GetStatus(repo.Path); err != nil {
+		return unknown(err)
+	}
+
+	repo.FetchStatus = model.FetchDone
+	return repo
 }

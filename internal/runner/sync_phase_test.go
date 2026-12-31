@@ -242,6 +242,172 @@ func TestRunSyncPhase_RebasesWhenPushBranchHasNoOwnCommits(t *testing.T) {
 	}
 }
 
+func TestRunSyncPhase_DefaultPushSettingWithoutPushTarget(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.git(f.clone, "checkout", "-b", "feature", "origin/main")
+	f.commit("local.txt")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := syncAndPush(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if counts := f.git(f.clone, "rev-list", "--left-right", "--count", "@{u}...HEAD"); counts != "0\t1" {
+		t.Errorf("expected the branch to be rebased, got %q", counts)
+	}
+	if branches := f.git(f.bare, "branch", "--format=%(refname:short)"); branches != "main" {
+		t.Errorf("expected nothing to be pushed, remote has %q", branches)
+	}
+}
+
+func TestRunSyncPhase_PushesToForkWithDefaultPushSetting(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	fork := f.addFork()
+	f.git(f.clone, "checkout", "-b", "feature", "origin/main")
+	f.commit("local.txt")
+	head := f.git(f.clone, "rev-parse", "HEAD")
+	repos := f.fetch()
+
+	// ACT
+	result := syncAndPush(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if got := f.git(fork, "rev-parse", "feature"); got != head {
+		t.Errorf("expected fork feature at %s, got %s", head, got)
+	}
+}
+
+// --- Staged changes ---
+
+func TestRunSyncPhase_KeepsStagedChanges(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.write(filepath.Join(f.clone, "staged"), "one")
+	f.git(f.clone, "add", "staged")
+	f.write(filepath.Join(f.clone, "staged"), "two")
+	f.write(filepath.Join(f.clone, "README"), "unstaged")
+	before := f.git(f.clone, "status", "--porcelain")
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if after := f.git(f.clone, "status", "--porcelain"); after != before {
+		t.Errorf("expected status %q, got %q", before, after)
+	}
+}
+
+func TestRunSyncPhase_RestoresUnstagedWhenStagingConflicts(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.write(filepath.Join(f.clone, "README"), "staged")
+	f.git(f.clone, "add", "README")
+	f.write(filepath.Join(f.clone, "README"), "base")
+	f.write(filepath.Join(f.clone, "note"), "untracked")
+	f.pushUpstream("main", "README", "upstream")
+	repos := f.fetch()
+
+	// ACT
+	result := sync(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if got := f.read(filepath.Join(f.clone, "note")); got != "untracked" {
+		t.Errorf("expected the untracked file to be restored, got %q", got)
+	}
+	if stashes := f.git(f.clone, "stash", "list"); stashes != "" {
+		t.Errorf("expected no stash entries, got %q", stashes)
+	}
+}
+
+func TestRunSyncPhase_PushDoesNotStash(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.commit("local.txt")
+	f.write(filepath.Join(f.clone, "README"), "uncommitted")
+	f.write(filepath.Join(f.clone, ".git", "hooks", "pre-push"), "#!/bin/sh\ngrep -q uncommitted README\n")
+	repos := f.fetch()
+
+	// ACT
+	result := syncAndPush(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("expected the change to stay in place during the push: %v", repo.Err)
+	}
+}
+
+// --- Changes after the fetch ---
+
+func TestRunSyncPhase_SkipsRepoThatMovedAfterFetch(t *testing.T) {
+	tests := map[string]func(f *fixture){
+		"new commit":      func(f *fixture) { f.commit("late.txt") },
+		"switched branch": func(f *fixture) { f.git(f.clone, "checkout", "-b", "other", "--track", "origin/main") },
+	}
+	for name, move := range tests {
+		t.Run(name, func(t *testing.T) {
+			// ARRANGE
+			f := newFixture(t)
+			f.commit("local.txt")
+			f.pushUpstream("main", "upstream.txt", "new")
+			repos := f.fetch()
+			move(f)
+			head := f.git(f.clone, "rev-parse", "HEAD")
+			remote := f.git(f.bare, "rev-parse", "main")
+
+			// ACT
+			result := syncAndPush(t, repos)
+
+			// ASSERT
+			repo := find(t, result, "clone")
+			if repo.Err == nil || !strings.Contains(repo.Err.Message, "changed since fetch") {
+				t.Errorf("expected a changed since fetch error, got %v", repo.Err)
+			}
+			if got := f.git(f.clone, "rev-parse", "HEAD"); got != head {
+				t.Errorf("expected HEAD %s, got %s", head, got)
+			}
+			if got := f.git(f.bare, "rev-parse", "main"); got != remote {
+				t.Errorf("expected remote main at %s, got %s", remote, got)
+			}
+		})
+	}
+}
+
+func TestRunSyncPhase_StashesEditsMadeAfterFetch(t *testing.T) {
+	// ARRANGE
+	f := newFixture(t)
+	f.pushUpstream("main", "upstream.txt", "new")
+	repos := f.fetch()
+	f.write(filepath.Join(f.clone, "README"), "late edit")
+
+	// ACT
+	result := sync(t, repos)
+
+	// ASSERT
+	if repo := find(t, result, "clone"); repo.Err != nil {
+		t.Errorf("unexpected error: %v", repo.Err)
+	}
+	if got := f.read(filepath.Join(f.clone, "README")); got != "late edit" {
+		t.Errorf("expected the edit to be kept, got %q", got)
+	}
+}
+
 // --- Fixture ---
 
 // fixture is a bare remote with two clones: "clone" below root is the repo
@@ -304,6 +470,16 @@ func (f *fixture) read(path string) string {
 		f.t.Error(err)
 	}
 	return string(content)
+}
+
+// addFork adds a second remote named "fork" that the clone pushes to.
+func (f *fixture) addFork() string {
+	f.t.Helper()
+	fork := filepath.Join(filepath.Dir(f.root), "fork.git")
+	f.git(f.root, "clone", "--bare", f.bare, fork)
+	f.git(f.clone, "remote", "add", "fork", fork)
+	f.git(f.clone, "config", "remote.pushDefault", "fork")
+	return fork
 }
 
 // commit adds one file to the clone and commits it.

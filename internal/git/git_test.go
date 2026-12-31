@@ -116,25 +116,25 @@ func TestGetStatus_UntrackedFile(t *testing.T) {
 	}
 }
 
-// --- AheadBehind ---
+// --- Tracking ---
 
-func TestAheadBehind_NoUpstream(t *testing.T) {
+func TestTracking_NoUpstream(t *testing.T) {
 	dir := t.TempDir()
 	initRepo(t, dir)
 
-	ahead, behind, hasUpstream, err := git.AheadBehind(dir)
+	tracking, err := git.Tracking(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasUpstream {
-		t.Error("expected hasUpstream=false for repo without upstream")
+	if !tracking.NoUpstream {
+		t.Error("expected NoUpstream=true for repo without upstream")
 	}
-	if ahead != 0 || behind != 0 {
-		t.Errorf("expected (0,0), got (%d,%d)", ahead, behind)
+	if tracking.Ahead != 0 || tracking.Behind != 0 {
+		t.Errorf("expected (0,0), got (%d,%d)", tracking.Ahead, tracking.Behind)
 	}
 }
 
-func TestAheadBehind_Ahead(t *testing.T) {
+func TestTracking_Ahead(t *testing.T) {
 	_, cloneDir := initBareRepo(t)
 
 	// Make a local commit not pushed yet
@@ -142,16 +142,16 @@ func TestAheadBehind_Ahead(t *testing.T) {
 	must(t, run(cloneDir, "git", "add", "."))
 	must(t, run(cloneDir, "git", "commit", "-m", "local"))
 
-	ahead, behind, _, err := git.AheadBehind(cloneDir)
+	tracking, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ahead != 1 || behind != 0 {
-		t.Errorf("expected (1,0), got (%d,%d)", ahead, behind)
+	if tracking.Ahead != 1 || tracking.Behind != 0 {
+		t.Errorf("expected (1,0), got (%d,%d)", tracking.Ahead, tracking.Behind)
 	}
 }
 
-func TestAheadBehind_Behind(t *testing.T) {
+func TestTracking_Behind(t *testing.T) {
 	bareDir, cloneDir := initBareRepo(t)
 
 	// Make a commit in a second clone and push it
@@ -167,16 +167,16 @@ func TestAheadBehind_Behind(t *testing.T) {
 	// Fetch in cloneDir so it knows about the remote commit
 	must(t, run(cloneDir, "git", "fetch"))
 
-	ahead, behind, _, err := git.AheadBehind(cloneDir)
+	tracking, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ahead != 0 || behind != 1 {
-		t.Errorf("expected (0,1), got (%d,%d)", ahead, behind)
+	if tracking.Ahead != 0 || tracking.Behind != 1 {
+		t.Errorf("expected (0,1), got (%d,%d)", tracking.Ahead, tracking.Behind)
 	}
 }
 
-func TestAheadBehind_Diverged(t *testing.T) {
+func TestTracking_Diverged(t *testing.T) {
 	bareDir, cloneDir := initBareRepo(t)
 
 	// Remote gets a commit
@@ -197,12 +197,12 @@ func TestAheadBehind_Diverged(t *testing.T) {
 	// Fetch so cloneDir knows about remote commit
 	must(t, run(cloneDir, "git", "fetch"))
 
-	ahead, behind, _, err := git.AheadBehind(cloneDir)
+	tracking, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ahead != 1 || behind != 1 {
-		t.Errorf("expected (1,1), got (%d,%d)", ahead, behind)
+	if tracking.Ahead != 1 || tracking.Behind != 1 {
+		t.Errorf("expected (1,1), got (%d,%d)", tracking.Ahead, tracking.Behind)
 	}
 }
 
@@ -291,12 +291,12 @@ func TestRebase_FastForward(t *testing.T) {
 		t.Fatalf("Rebase: %v", gitErr)
 	}
 
-	_, behind, _, err := git.AheadBehind(cloneDir)
+	tracking, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if behind != 0 {
-		t.Errorf("expected behind=0 after rebase, got %d", behind)
+	if tracking.Behind != 0 {
+		t.Errorf("expected behind=0 after rebase, got %d", tracking.Behind)
 	}
 }
 
@@ -399,12 +399,12 @@ func TestPush(t *testing.T) {
 		t.Fatalf("Push: %v", gitErr)
 	}
 
-	ahead, _, _, err := git.AheadBehind(cloneDir)
+	tracking, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ahead != 0 {
-		t.Errorf("expected ahead=0 after push, got %d", ahead)
+	if tracking.Ahead != 0 {
+		t.Errorf("expected ahead=0 after push, got %d", tracking.Ahead)
 	}
 }
 
@@ -424,12 +424,12 @@ func TestFetch(t *testing.T) {
 	must(t, run(clone2, "git", "push", "origin", "HEAD"))
 
 	// Before fetch, cloneDir should not see the new commit
-	_, behindBefore, _, err := git.AheadBehind(cloneDir)
+	before, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if behindBefore != 0 {
-		t.Errorf("expected behind=0 before fetch, got %d", behindBefore)
+	if before.Behind != 0 {
+		t.Errorf("expected behind=0 before fetch, got %d", before.Behind)
 	}
 
 	gitErr := git.Fetch(t.Context(), cloneDir)
@@ -438,12 +438,12 @@ func TestFetch(t *testing.T) {
 	}
 
 	// After fetch, cloneDir should be behind by 1
-	_, behindAfter, _, err := git.AheadBehind(cloneDir)
+	after, err := git.Tracking(cloneDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if behindAfter != 1 {
-		t.Errorf("expected behind=1 after fetch, got %d", behindAfter)
+	if after.Behind != 1 {
+		t.Errorf("expected behind=1 after fetch, got %d", after.Behind)
 	}
 }
 

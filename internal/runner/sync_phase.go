@@ -58,9 +58,29 @@ func runWork(ctx context.Context, idx int, r model.Repo, push bool, updates chan
 		return
 	}
 
+	// Only what the table showed may be rebased or pushed.
+	branch, _ := git.LocalBranch(r.Path)
+	head, _ := git.Head(r.Path)
+	if branch != r.Branch || head != r.Head {
+		r.WorkStatus = model.WorkError
+		r.Err = &model.GitError{Kind: model.ErrChanged, Message: "changed since fetch - run tt again"}
+		updates <- repoUpdate{idx, r}
+		return
+	}
+
+	status, err := git.GetStatus(r.Path)
+	if err != nil {
+		r.WorkStatus = model.WorkError
+		r.Err = &model.GitError{Kind: model.ErrUnknown, Message: err.Error()}
+		updates <- repoUpdate{idx, r}
+		return
+	}
+	r.Status = status
+
 	stash := ""
 
-	if r.Status.IsDirty() {
+	// A push does not touch the working tree.
+	if r.NeedsRebase() && r.Status.IsDirty() {
 		r.WorkStatus = model.WorkStashing
 		updates <- repoUpdate{idx, r}
 
@@ -89,7 +109,7 @@ func runWork(ctx context.Context, idx int, r model.Repo, push bool, updates chan
 		}
 	}
 
-	if r.Ahead > 0 && push {
+	if r.NeedsPush() && push {
 		r.WorkStatus = model.WorkPushing
 		updates <- repoUpdate{idx, r}
 

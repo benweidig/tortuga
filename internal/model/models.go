@@ -38,6 +38,7 @@ const (
 	ErrRebaseConflict                     // rebase stopped on conflicting changes
 	ErrInProgress                         // a merge, rebase, cherry-pick or revert is unfinished
 	ErrInterrupted                        // the user stopped the run
+	ErrChanged                            // branch or commit changed after the fetch
 	ErrTimeout                            // the remote took too long
 	ErrUnknown                            // unrecognised error; Message holds raw stderr
 )
@@ -65,6 +66,25 @@ func (s StatusInfo) IsDirty() bool {
 	return s.ChangedFiles > 0 || s.UnversionedFiles > 0
 }
 
+// Tracking compares a branch with its upstream and its push target.
+type Tracking struct {
+	Ahead           int  // local commits missing on the push target
+	Behind          int  // upstream commits missing locally
+	NoUpstream      bool // no remote tracking branch is configured
+	NoPushTarget    bool // git push would refuse because its target is unclear
+	PushedElsewhere bool // pushed commits are missing upstream, so a rebase would rewrite them
+}
+
+// NeedsRebase reports whether upstream commits can be integrated by a rebase.
+func (t Tracking) NeedsRebase() bool {
+	return t.Behind > 0 && !t.PushedElsewhere
+}
+
+// NeedsPush reports whether local commits can be pushed.
+func (t Tracking) NeedsPush() bool {
+	return t.Ahead > 0 && !t.NoPushTarget
+}
+
 // Repo is the central data structure passed between packages. It is always
 // copied by value; mutations are made on the copy and sent back via callbacks
 // or channels so the UI slice stays consistent.
@@ -77,16 +97,9 @@ type Repo struct {
 	FetchStatus FetchStatus
 	WorkStatus  WorkStatus
 
-	Ahead           int    // local commits not on remote (need push)
-	Behind          int    // remote commits not local (need pull)
-	NoUpstream      bool   // true when no remote tracking branch is configured
-	PushedElsewhere bool   // pushed commits are missing upstream, so a rebase would rewrite them
-	InProgress      string // unfinished operation such as "merge", empty if there is none
-	Status          StatusInfo
-	Err             *GitError
-}
-
-// NeedsRebase reports whether upstream commits can be integrated by a rebase.
-func (r Repo) NeedsRebase() bool {
-	return r.Behind > 0 && !r.PushedElsewhere
+	Head string // commit that was checked out during the fetch
+	Tracking
+	InProgress string // unfinished operation such as "merge", empty if there is none
+	Status     StatusInfo
+	Err        *GitError
 }
