@@ -6,6 +6,7 @@ pkgdesc="DESCRIPTION"
 arch=('x86_64' 'aarch64')
 url="https://REPO"
 license=('MIT')
+depends=('git')
 provides=('tt')
 
 source_x86_64=("https://REPO/releases/download/v${pkgver}/tortuga-${pkgver}_linux_amd64.tar.gz")

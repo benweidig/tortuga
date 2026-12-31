@@ -1,4 +1,5 @@
 BINARY      := tt
+MAIN        := ./cmd/tt
 REPO        := github.com/benweidig/tortuga
 PROJECT     := tortuga
 DESC        := CLI tool for fetching/pushing/rebasing multiple git repositories at once
@@ -65,11 +66,11 @@ test-race:
 
 .PHONY: build
 build:
-	go build $(LDFLAGS_DEV) -o $(BINARY) .
+	go build $(LDFLAGS_DEV) -o $(BINARY) $(MAIN)
 
 .PHONY: install
 install:
-	go install $(LDFLAGS_DEV) .
+	go install $(LDFLAGS_DEV) $(MAIN)
 
 .PHONY: version
 version:
@@ -84,7 +85,7 @@ tag:
 # build-tar: cross-compile and package one binary into a tar.gz.
 # Usage: $(call build-tar,<GOOS>,<GOARCH>)
 define build-tar
-	CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build $(LDFLAGS_RELEASE) -o $(BUILD_FOLDER)/$(BINARY)
+	CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build $(LDFLAGS_RELEASE) -o $(BUILD_FOLDER)/$(BINARY) $(MAIN)
 	tar --exclude $(VERSION_FOLDER)/deb \
 	    -czf $(RELEASE_FOLDER)/$(VERSION_FOLDER)_$(1)_$(2).tar.gz \
 	    -C $(BASE_BUILD_FOLDER) $(VERSION_FOLDER)
@@ -94,7 +95,7 @@ endef
 # build-deb: cross-compile and package one Linux binary into a tar.gz + .deb.
 # Usage: $(call build-deb,<GOARCH>,<DEB_ARCH>)
 define build-deb
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(1) go build $(LDFLAGS_RELEASE) -o $(BUILD_FOLDER)/$(BINARY)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(1) go build $(LDFLAGS_RELEASE) -o $(BUILD_FOLDER)/$(BINARY) $(MAIN)
 	tar --exclude $(VERSION_FOLDER)/deb \
 	    -czf $(RELEASE_FOLDER)/$(VERSION_FOLDER)_linux_$(1).tar.gz \
 	    -C $(BASE_BUILD_FOLDER) $(VERSION_FOLDER)
