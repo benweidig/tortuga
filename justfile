@@ -61,13 +61,28 @@ install:
 version:
     @echo "{{app_version}}"
 
+# Print the changelog section of this version, without its heading.
+notes:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    notes=$(awk -v v="v{{app_version}}" '/^## /{found = ($2 == v); next} found' CHANGELOG.md)
+    if [[ -z "${notes//[[:space:]]/}" ]]; then
+        echo "CHANGELOG.md has no text for v{{app_version}}" >&2
+        exit 1
+    fi
+    echo "$notes"
+
+# Print the changelog heading of this version. It is the title of the release.
+title:
+    @awk -v v="v{{app_version}}" '/^## / && $2 == v {sub(/^## /, ""); print; found = 1} END {exit !found}' CHANGELOG.md
+
 # Build all files of a release into release/.
 release: clean vet test (_tar "darwin" "amd64") (_tar "darwin" "arm64") (_tar "linux" "amd64") (_tar "linux" "arm64") (_deb "amd64") (_deb "arm64") _formula _pkgbuild
     @echo "Release done! Version: {{app_version}}"
 
 _tar os arch:
     mkdir -p {{build_dir}} {{release_dir}}
-    cp README.md LICENSE {{build_dir}}/
+    cp README.md CHANGELOG.md LICENSE {{build_dir}}/
     CGO_ENABLED=0 GOOS={{os}} GOARCH={{arch}} go build -ldflags "{{ldflags}} -s -w" -o {{build_dir}}/{{binary}} {{main}}
     tar -czf {{release_dir}}/{{name}}_{{os}}_{{arch}}.tar.gz -C build {{name}}
 

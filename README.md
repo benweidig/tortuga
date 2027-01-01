@@ -239,6 +239,16 @@ just vet           # Run go vet
 just staticcheck   # Run staticcheck (if installed)
 ```
 
+### Release
+
+1. Set `Version` in `version/version.go` and describe the changes in `CHANGELOG.md`.
+2. Commit, then push a tag with the same version, such as `v3.1.0`.
+3. GitHub Actions runs the tests, builds all packages and creates a draft release.
+4. Check the draft and publish it.
+5. Copy `tortuga.rb` from the release into the Homebrew tap.
+
+`just release` builds the same packages locally. It needs `dpkg-deb`.
+
 ---
 
 ## AI Disclosure

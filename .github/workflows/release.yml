@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: "Create draft release"
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - name: Set up just
+      uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      with:
+        just-version: 1.40.0
+
+    - name: "Check tag and changelog"
+      run: |
+        version="v$(just version)"
+        if [ "$GITHUB_REF_NAME" != "$version" ]; then
+          echo "::error::Tag $GITHUB_REF_NAME does not match $version in version/version.go"
+          exit 1
+        fi
+        just title
+        just notes > "$RUNNER_TEMP/notes.md"
+
+    - name: "Build"
+      run: just release
+
+    - name: "Create draft release"
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        gh release create "$GITHUB_REF_NAME" release/*/* \
+          --draft \
+          --verify-tag \
+          --title "$(just title)" \
+          --notes-file "$RUNNER_TEMP/notes.md"
