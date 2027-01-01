@@ -10,7 +10,7 @@ import (
 
 var (
 	// Version of the app
-	Version = "3.0.3"
+	Version = "3.1.0"
 
 	// CommitHash is the commit this version was built on, needs to be set by the linker
 	CommitHash = "dev"
