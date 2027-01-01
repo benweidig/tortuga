@@ -30,7 +30,7 @@ buildGoModule {
   };
 
   # Changes with go.mod. Set it to lib.fakeHash, build, and copy the hash after "got:".
-  vendorHash = "sha256-XJfw2sPQGrqydDToRJpWtI3BrPSrh14qiCyNsAmN/ZU=";
+  vendorHash = "sha256-uAPCYKD37ktqtO/LGjLH2vYidiSo0is2qIbX1FXBHDU=";
 
   ldflags = [
     "-s"

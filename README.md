@@ -239,6 +239,19 @@ just vet           # Run go vet
 just staticcheck   # Run staticcheck (if installed)
 ```
 
+### Updating the Nix Flake
+
+`vendorHash` in `packaging/package.nix` is a checksum of the Go modules.
+It usually changes when `go.mod` changes, also in a Dependabot pull request.
+The CI job "Build the flake" then fails with a hash mismatch:
+
+1. Copy the hash after `got:` from the log. Without CI, `nix build` prints it too.
+2. Set it as `vendorHash` in `packaging/package.nix`.
+3. Commit it to the same branch, and merge when the job passes.
+
+`nix flake update` updates nixpkgs, and with it the Go version of the Nix build.
+Run `nix build` afterwards, which also runs the tests.
+
 ### Release
 
 1. Set `Version` in `version/version.go` and describe the changes in `CHANGELOG.md`.
