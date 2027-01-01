@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // networkTimeout limits a single fetch or push.

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/benweidig/tortuga/internal/discovery"
-	"github.com/benweidig/tortuga/internal/model"
-	"github.com/benweidig/tortuga/internal/runner"
+	"github.com/benweidig/tortuga/v3/internal/discovery"
+	"github.com/benweidig/tortuga/v3/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/runner"
 )
 
 // --- Worktrees ---

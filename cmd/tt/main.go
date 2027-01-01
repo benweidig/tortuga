@@ -11,11 +11,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/benweidig/tortuga/internal/discovery"
-	"github.com/benweidig/tortuga/internal/git"
-	"github.com/benweidig/tortuga/internal/model"
-	"github.com/benweidig/tortuga/internal/ui"
-	"github.com/benweidig/tortuga/version"
+	"github.com/benweidig/tortuga/v3/internal/discovery"
+	"github.com/benweidig/tortuga/v3/internal/git"
+	"github.com/benweidig/tortuga/v3/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/ui"
+	"github.com/benweidig/tortuga/v3/version"
 )
 
 type Config struct {

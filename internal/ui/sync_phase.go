@@ -12,8 +12,8 @@ import (
 	"github.com/muesli/termenv"
 	"golang.org/x/term"
 
-	"github.com/benweidig/tortuga/internal/model"
-	"github.com/benweidig/tortuga/internal/runner"
+	"github.com/benweidig/tortuga/v3/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/runner"
 )
 
 type Action int

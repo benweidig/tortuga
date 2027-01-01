@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/benweidig/tortuga/internal/git"
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/git"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 var ErrNoRepos = errors.New("no git repositories found")

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/benweidig/tortuga/internal/git"
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/git"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // initRepo creates a git repo in dir with one initial commit.

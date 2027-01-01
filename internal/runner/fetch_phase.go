@@ -7,8 +7,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/benweidig/tortuga/internal/git"
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/git"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // repoUpdate carries a single state snapshot from a worker goroutine to the

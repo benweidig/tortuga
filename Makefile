@@ -1,6 +1,7 @@
 BINARY      := tt
 MAIN        := ./cmd/tt
 REPO        := github.com/benweidig/tortuga
+MODULE      := $(REPO)/v3
 PROJECT     := tortuga
 DESC        := CLI tool for fetching/pushing/rebasing multiple git repositories at once
 MAINTAINER  := Ben Weidig <ben+tortuga@netzgut.net>
@@ -17,8 +18,8 @@ VERSION_FOLDER    := $(PROJECT)-$(VERSION)
 BUILD_FOLDER      := $(BASE_BUILD_FOLDER)/$(VERSION_FOLDER)
 RELEASE_FOLDER    := release/$(PROJECT)-$(VERSION)
 
-LDFLAGS_DEV     := -ldflags "-X '$(REPO)/version.CommitHash=$(HASH)' -X '$(REPO)/version.CompileDate=$(DATE)'"
-LDFLAGS_RELEASE := -ldflags "-X '$(REPO)/version.Version=$(VERSION)' -X '$(REPO)/version.CommitHash=$(HASH)' -X '$(REPO)/version.CompileDate=$(DATE)' -s -w"
+LDFLAGS_DEV     := -ldflags "-X '$(MODULE)/version.CommitHash=$(HASH)' -X '$(MODULE)/version.CompileDate=$(DATE)'"
+LDFLAGS_RELEASE := -ldflags "-X '$(MODULE)/version.Version=$(VERSION)' -X '$(MODULE)/version.CommitHash=$(HASH)' -X '$(MODULE)/version.CompileDate=$(DATE)' -s -w"
 
 # ##############################################################################
 

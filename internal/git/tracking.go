@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // branchRefs names the remote branches that belong to the current branch.

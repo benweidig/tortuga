@@ -48,7 +48,7 @@ brew install benweidig/homebrew-tap/tortuga
 **From Source:**
 
 ```bash
-go install github.com/benweidig/tortuga/cmd/tt@latest
+go install github.com/benweidig/tortuga/v3/cmd/tt@latest
 ```
 
 ### Linux

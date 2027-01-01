@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/benweidig/tortuga/internal/discovery"
+	"github.com/benweidig/tortuga/v3/internal/discovery"
 )
 
 // initRepo creates a real git repo in dir with one commit.

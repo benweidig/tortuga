@@ -35,8 +35,8 @@ buildGoModule {
   ldflags = [
     "-s"
     "-w"
-    "-X github.com/benweidig/tortuga/version.CommitHash=${commitHash}"
-    "-X github.com/benweidig/tortuga/version.CompileDate=${commitDate}"
+    "-X github.com/benweidig/tortuga/v3/version.CommitHash=${commitHash}"
+    "-X github.com/benweidig/tortuga/v3/version.CompileDate=${commitDate}"
   ];
 
   nativeBuildInputs = [ makeWrapper ];

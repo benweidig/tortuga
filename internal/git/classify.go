@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // remoteRejection matches the reason in "! [remote rejected] main -> main (reason)".

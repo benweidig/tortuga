@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/benweidig/tortuga/internal/model"
-	"github.com/benweidig/tortuga/internal/runner"
+	"github.com/benweidig/tortuga/v3/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/runner"
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}

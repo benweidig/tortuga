@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/benweidig/tortuga/internal/git"
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/git"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // RunSyncPhase concurrently executes sync work for every repo and calls onUpdate

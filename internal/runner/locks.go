@@ -3,7 +3,7 @@ package runner
 import (
 	"sync"
 
-	"github.com/benweidig/tortuga/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/model"
 )
 
 // repoLocks returns one mutex per git directory. Worktrees of the same

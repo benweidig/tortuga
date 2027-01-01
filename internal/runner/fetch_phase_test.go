@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/benweidig/tortuga/internal/model"
-	"github.com/benweidig/tortuga/internal/ui"
+	"github.com/benweidig/tortuga/v3/internal/model"
+	"github.com/benweidig/tortuga/v3/internal/ui"
 )
 
 func TestRunFetchPhase_ReportsUnfinishedMerge(t *testing.T) {

@@ -1,4 +1,4 @@
-module github.com/benweidig/tortuga
+module github.com/benweidig/tortuga/v3
 
 go 1.26.1
 
