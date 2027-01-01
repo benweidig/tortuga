@@ -217,24 +217,26 @@ Colors are automatically detected and disabled when:
 
 ### Requirements
 
-Tested on Go 1.26.1
+- Go 1.26.1 or newer
+- [just](https://just.systems) to run the recipes
 
 ### Build
 
 ```bash
 git clone https://github.com/benweidig/tortuga.git
 cd tortuga
-make build
+just build
 ```
 
 ### Development
 
 ```bash
-make all          # Full pipeline: clean, format, test, vet, staticcheck, build
-make test         # Run tests
-make fmt          # Format code
-make vet          # Run go vet
-make staticcheck  # Run staticcheck (if installed)
+just               # List all recipes
+just all           # Clean, format, vet, test, staticcheck, build
+just test          # Run tests, takes flags such as -race
+just fmt           # Format code
+just vet           # Run go vet
+just staticcheck   # Run staticcheck (if installed)
 ```
 
 ---
