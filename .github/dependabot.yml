@@ -1,0 +1,24 @@
+version: 2
+
+updates:
+  # A Go update usually changes vendorHash in packaging/package.nix. The Nix job
+  # in CI then fails and prints the new hash.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      go:
+        patterns: [ "*" ]
+    commit-message:
+      prefix: chore
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: [ "*" ]
+    commit-message:
+      prefix: chore
